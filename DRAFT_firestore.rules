@@ -1,0 +1,328 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net: Chặn toàn bộ truy cập mặc định
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStudentCode(code) {
+      return code is string && code.size() >= 2 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Bắt buộc thỏa mãn đồng thời 3 điều kiện: đã đăng nhập, email_verified == true, và đuôi @actvn.edu.vn
+    function isActvnUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() <= 150
+        && request.auth.token.email.matches('.*@actvn\\.edu\\.vn$');
+    }
+
+    // Tách phần trước dấu @ và chuyển thành chữ IN HOA làm studentCode
+    function ownStudentCode() {
+      return request.auth.token.email.split('@')[0].upper();
+    }
+
+    function isOwnStudentCode(studentCode) {
+      return isActvnUser() && isValidStudentCode(studentCode) && studentCode == ownStudentCode();
+    }
+
+    // Kiểm tra quyền Admin từ users/{ownStudentCode}.role == 'admin'
+    function isAdmin() {
+      return isActvnUser()
+        && exists(/databases/$(database)/documents/users/$(ownStudentCode()))
+        && get(/databases/$(database)/documents/users/$(ownStudentCode())).data.role == 'admin';
+    }
+
+    // 3. Validation Blueprints
+    function isValidSemester(data) {
+      return data.keys().hasAll(['name', 'isCurrent', 'createdAt'])
+        && data.keys().hasOnly(['name', 'isCurrent', 'createdAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.isCurrent is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'className', 'role', 'promotedBy', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'className', 'role', 'promotedBy', 'updatedAt'])
+        && (data.uid == null || (data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128))
+        && data.email is string && data.email.size() >= 13 && data.email.size() <= 150
+        && data.email.matches('.*@actvn\\.edu\\.vn$')
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 50
+        && (data.role == 'student' || data.role == 'admin')
+        && (data.promotedBy == null || (data.promotedBy is string && data.promotedBy.size() >= 1 && data.promotedBy.size() <= 64))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'title', 'semesterId', 'eventDate', 'points', 'description',
+          'status', 'isCheckInOpen', 'isCheckOutOpen',
+          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'semesterId', 'eventDate', 'points', 'description',
+          'status', 'isCheckInOpen', 'isCheckOutOpen',
+          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.semesterId is string && isValidId(data.semesterId)
+        && data.eventDate is timestamp
+        && (data.points is int || data.points is float) && data.points >= 0 && data.points <= 1000
+        && data.description is string && data.description.size() <= 3000
+        && (data.status == 'upcoming' || data.status == 'ongoing' || data.status == 'reviewing' || data.status == 'finalized')
+        && data.isCheckInOpen is bool
+        && data.isCheckOutOpen is bool
+        && (data.finalizedAt == null || data.finalizedAt is timestamp)
+        && (data.imagesExpireAt == null || data.imagesExpireAt is timestamp)
+        && (data.imagesPurgedAt == null || data.imagesPurgedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidParticipation(data) {
+      return data.keys().hasAll([
+          'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
+          'note', 'source', 'status',
+          'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt',
+          'reviewedBy', 'reviewedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
+          'note', 'source', 'status',
+          'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt',
+          'reviewedBy', 'reviewedAt'
+        ])
+        && data.eventId is string && isValidId(data.eventId)
+        && data.semesterId is string && isValidId(data.semesterId)
+        && isValidStudentCode(data.studentCode)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 50
+        && data.note is string && data.note.size() <= 500
+        && (data.source == 'excel_import' || data.source == 'manual' || data.source == 'web_checkin')
+        && (data.status == 'registered' || data.status == 'pending_review' || data.status == 'approved' || data.status == 'rejected')
+        && (data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 300))
+        && (data.checkInAt == null || data.checkInAt is timestamp)
+        && (data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 300))
+        && (data.checkOutAt == null || data.checkOutAt is timestamp)
+        && (data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 64))
+        && (data.reviewedAt == null || data.reviewedAt is timestamp);
+    }
+
+    // 4. Collection Rules
+
+    // 4.1. semesters/{semesterId}
+    match /semesters/{semesterId} {
+      allow get: if isActvnUser() && isValidId(semesterId);
+      allow list: if isActvnUser();
+
+      allow create: if isActvnUser()
+        && isValidId(semesterId)
+        && isValidSemester(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update: if isActvnUser()
+        && isValidId(semesterId)
+        && isValidSemester(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isCurrent'])
+        && isAdmin();
+
+      allow delete: if isActvnUser()
+        && isValidId(semesterId)
+        && isAdmin();
+    }
+
+    // 4.2. users/{studentCode}
+    match /users/{studentCode} {
+      // PII Isolation: Sinh viên chỉ được đọc hồ sơ của chính mình; Admin được đọc tất cả để quản lý lớp & phân quyền
+      allow get: if isActvnUser()
+        && isValidStudentCode(studentCode)
+        && (isOwnStudentCode(studentCode) || isAdmin());
+
+      allow list: if isActvnUser()
+        && (isAdmin() || existing().uid == request.auth.uid);
+
+      // Khi sinh viên tự tạo hồ sơ mới (create):
+      // Chỉ cho phép khi studentCode khớp phần trước @ trong request.auth.token.email (so sánh viết hoa),
+      // request.resource.data.role == 'student', request.resource.data.uid == request.auth.uid, và request.resource.data.promotedBy == null.
+      // Hoặc Admin tạo trước hồ sơ khi import Excel (role == 'student', uid == null, promotedBy == null).
+      allow create: if isActvnUser()
+        && isValidStudentCode(studentCode)
+        && isValidUser(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwnStudentCode(studentCode)
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.email.lower() == request.auth.token.email.lower()
+            && request.resource.data.role == 'student'
+            && request.resource.data.promotedBy == null
+          )
+          || (
+            isAdmin()
+            && request.resource.data.uid == null
+            && request.resource.data.role == 'student'
+            && request.resource.data.promotedBy == null
+          )
+        );
+
+      // Action-Based Update:
+      // Action 1: Khi sinh viên liên kết lần đầu vào hồ sơ đã có sẵn từ Excel (update):
+      // chỉ cho phép sinh viên cập nhật đúng document của mình khi resource.data.uid == null,
+      // request.resource.data.uid == request.auth.uid, và bắt buộc giữ nguyên role (request.resource.data.role == resource.data.role).
+      // Action 2: Admin cập nhật fullName/className khi import Excel (không ghi đè uid hay role).
+      // Action 3: Admin bổ nhiệm hoặc thu hồi quyền Admin của tài khoản khác (chặn tự gỡ quyền chính mình).
+      allow update: if isActvnUser()
+        && isValidStudentCode(studentCode)
+        && isValidUser(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Sinh viên liên kết lần đầu vào hồ sơ đã có sẵn từ Excel (resource.data.uid == null)
+          (
+            isOwnStudentCode(studentCode)
+            && resource.data.uid == null
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.promotedBy == resource.data.promotedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'email', 'updatedAt'])
+          )
+          // Action 2: Admin cập nhật thông tin họ tên / lớp khi import Excel (giữ nguyên uid, role, promotedBy)
+          || (
+            isAdmin()
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().promotedBy == existing().promotedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'className', 'email', 'updatedAt'])
+          )
+          // Action 3: Admin bổ nhiệm / thu hồi quyền Admin (không được tự thay đổi quyền của chính mình)
+          || (
+            isAdmin()
+            && studentCode != ownStudentCode()
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().fullName == existing().fullName
+            && incoming().className == existing().className
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'promotedBy', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 4.3. events/{eventId}
+    match /events/{eventId} {
+      allow get: if isActvnUser() && isValidId(eventId);
+      allow list: if isActvnUser();
+
+      allow create: if isActvnUser()
+        && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/semesters/$(incoming().semesterId))
+        && isAdmin();
+
+      allow update: if isActvnUser()
+        && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'semesterId', 'eventDate', 'points', 'description',
+              'status', 'isCheckInOpen', 'isCheckOutOpen',
+              'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt'
+            ])
+            && isAdmin()
+          )
+        );
+
+      allow delete: if isActvnUser()
+        && isValidId(eventId)
+        && isAdmin();
+    }
+
+    // 4.4. participations/{participationId} (ID: {eventId}_{studentCode})
+    match /participations/{participationId} {
+      allow get: if isActvnUser()
+        && isValidId(participationId)
+        && (
+          (resource == null || existing().studentCode == ownStudentCode())
+          || isAdmin()
+        );
+
+      allow list: if isActvnUser()
+        && (isAdmin() || existing().studentCode == ownStudentCode());
+
+      allow create: if isActvnUser()
+        && isValidId(participationId)
+        && isValidParticipation(incoming())
+        && participationId == (incoming().eventId + '_' + incoming().studentCode)
+        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && (
+          (
+            isAdmin()
+            && incoming().reviewedAt == request.time
+          )
+          || (
+            isOwnStudentCode(incoming().studentCode)
+            && incoming().source == 'web_checkin'
+            && (incoming().status == 'registered' || incoming().status == 'pending_review')
+            && incoming().reviewedBy == null
+            && incoming().reviewedAt == null
+          )
+        );
+
+      allow update: if isActvnUser()
+        && isValidId(participationId)
+        && isValidParticipation(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().studentCode == existing().studentCode
+        && (
+          (
+            isAdmin()
+            && incoming().reviewedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'fullName', 'className', 'note', 'source',
+              'status', 'reviewedBy', 'reviewedAt'
+            ])
+          )
+          || (
+            isOwnStudentCode(existing().studentCode)
+            && existing().status != 'approved'
+            && (incoming().status == 'registered' || incoming().status == 'pending_review')
+            && incoming().reviewedBy == existing().reviewedBy
+            && incoming().reviewedAt == existing().reviewedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt'
+            ])
+          )
+        );
+
+      allow delete: if isActvnUser()
+        && isValidId(participationId)
+        && isAdmin();
+    }
+  }
+}

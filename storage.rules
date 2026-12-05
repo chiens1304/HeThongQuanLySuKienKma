@@ -1,0 +1,73 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Mặc định chặn toàn bộ truy cập công khai trên toàn bộ bucket
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Kiểm tra người dùng hợp lệ: bắt buộc thỏa mãn đồng thời 3 điều kiện
+    // request.auth != null, email_verified == true, và đuôi @actvn.edu.vn
+    function isActvnUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email != null
+        && request.auth.token.email.matches('.*@actvn\\.edu\\.vn$');
+    }
+
+    // Tách phần trước dấu @ và chuyển thành chữ IN HOA làm ownStudentCode
+    function ownStudentCode() {
+      return request.auth.token.email.split('@')[0].upper();
+    }
+
+    // Kiểm tra studentCode khớp với phần trước @ của email người dùng hiện tại
+    function isOwnStudentCode(studentCode) {
+      return isActvnUser()
+        && studentCode.matches('^[A-Z0-9_-]{2,32}$')
+        && studentCode == ownStudentCode();
+    }
+
+    // Kiểm tra quyền Admin từ Firestore users/{ownStudentCode}.role == 'admin'
+    function isAdmin() {
+      return isActvnUser()
+        && firestore.exists(/databases/(default)/documents/users/$(ownStudentCode()))
+        && firestore.get(/databases/(default)/documents/users/$(ownStudentCode())).data.role == 'admin';
+    }
+
+    // Lấy thông tin sự kiện từ Firestore
+    function getEventData(eventId) {
+      return firestore.get(/databases/(default)/documents/events/$(eventId)).data;
+    }
+
+    // Khóa chặt cấu trúc đường dẫn events/{eventId}/{studentCode}/{fileName}
+    match /events/{eventId}/{studentCode}/{fileName} {
+      // Chỉ chủ sở hữu (ownStudentCode) hoặc Admin được quyền đọc,
+      // và chỉ được đọc khi sự kiện chưa vượt quá imagesExpireAt (7 ngày sau khi chốt)
+      allow read: if isActvnUser()
+        && fileName.size() <= 128
+        && firestore.exists(/databases/(default)/documents/events/$(eventId))
+        && (isOwnStudentCode(studentCode) || isAdmin())
+        && (
+          getEventData(eventId).imagesExpireAt == null
+          || request.time < getEventData(eventId).imagesExpireAt
+        );
+
+      // Khi upload: chỉ chấp nhận image/jpeg hoặc image/webp, dung lượng < 500 KB,
+      // và chỉ mở ghi khi sự kiện đang bật isCheckInOpen hoặc isCheckOutOpen
+      allow write: if isOwnStudentCode(studentCode)
+        && fileName.size() >= 1 && fileName.size() <= 128
+        && request.resource != null
+        && request.resource.size < 500 * 1024
+        && (
+          request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/webp'
+        )
+        && firestore.exists(/databases/(default)/documents/events/$(eventId))
+        && (
+          getEventData(eventId).isCheckInOpen == true
+          || getEventData(eventId).isCheckOutOpen == true
+        );
+    }
+  }
+}

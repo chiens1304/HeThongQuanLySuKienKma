@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "Semester": {
+      "title": "Semester",
+      "description": "Học kỳ đào tạo trong năm học tại Học viện Kỹ thuật Mật mã",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Tên học kỳ (ví dụ: Học kỳ 1 - 2026-2027)",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isCurrent": {
+          "type": "boolean",
+          "description": "Đánh dấu học kỳ hiện tại đang hoạt động"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm tạo học kỳ (serverTimestamp)"
+        }
+      },
+      "required": ["name", "isCurrent", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Hồ sơ sinh viên hoặc quản trị viên, định danh theo studentCode viết hoa",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID của tài khoản Microsoft đã liên kết (hoặc null nếu được import trước)",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Email sinh viên có đuôi @actvn.edu.vn",
+          "maxLength": 150,
+          "pattern": "^[a-zA-Z0-9._%+-]+@actvn\\.edu\\.vn$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Họ và tên đầy đủ của sinh viên",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "description": "Mã lớp quản lý sinh viên (ví dụ: CT7A, AT19B)",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "admin"],
+          "description": "Vai trò hệ thống"
+        },
+        "promotedBy": {
+          "type": "string",
+          "description": "Mã sinh viên/Admin đã bổ nhiệm quyền quản trị (hoặc null)",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm cập nhật hồ sơ gần nhất (serverTimestamp)"
+        }
+      },
+      "required": ["uid", "email", "fullName", "className", "role", "promotedBy", "updatedAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Sự kiện hoạt động ngoại khóa và điểm rèn luyện sinh viên",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Tên sự kiện",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "semesterId": {
+          "type": "string",
+          "description": "ID học kỳ của sự kiện",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "eventDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời gian tổ chức sự kiện"
+        },
+        "points": {
+          "type": "number",
+          "description": "Số điểm rèn luyện được cộng khi tham gia sự kiện"
+        },
+        "description": {
+          "type": "string",
+          "description": "Mô tả chi tiết nội dung, địa điểm và yêu cầu sự kiện",
+          "maxLength": 3000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["upcoming", "ongoing", "reviewing", "finalized"],
+          "description": "Trạng thái sự kiện"
+        },
+        "isCheckInOpen": {
+          "type": "boolean",
+          "description": "Trạng thái mở cổng check-in cho Giai đoạn 2"
+        },
+        "isCheckOutOpen": {
+          "type": "boolean",
+          "description": "Trạng thái mở cổng check-out cho Giai đoạn 2"
+        },
+        "finalizedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm Admin chốt danh sách tham gia"
+        },
+        "imagesExpireAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm ảnh minh chứng hết hạn (finalizedAt + 7 ngày)"
+        },
+        "imagesPurgedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm đã dọn dẹp ảnh minh chứng trên Storage"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm tạo sự kiện (serverTimestamp)"
+        }
+      },
+      "required": [
+        "title",
+        "semesterId",
+        "eventDate",
+        "points",
+        "description",
+        "status",
+        "isCheckInOpen",
+        "isCheckOutOpen",
+        "finalizedAt",
+        "imagesExpireAt",
+        "imagesPurgedAt",
+        "createdAt"
+      ]
+    },
+    "Participation": {
+      "title": "Participation",
+      "description": "Bản ghi tham gia sự kiện của từng sinh viên (ID: {eventId}_{studentCode})",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "description": "ID của sự kiện",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "semesterId": {
+          "type": "string",
+          "description": "ID của học kỳ",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "studentCode": {
+          "type": "string",
+          "description": "Mã sinh viên viết hoa (ví dụ: CT110159)",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Họ và tên sinh viên",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "description": "Lớp của sinh viên",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "note": {
+          "type": "string",
+          "description": "Ghi chú tham gia hoặc lý do duyệt/từ chối",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "enum": ["excel_import", "manual", "web_checkin"],
+          "description": "Nguồn ghi nhận dữ liệu tham gia"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["registered", "pending_review", "approved", "rejected"],
+          "description": "Trạng thái xác nhận tham gia"
+        },
+        "checkInPhotoPath": {
+          "type": "string",
+          "description": "Đường dẫn ảnh check-in trên Firebase Storage",
+          "maxLength": 300
+        },
+        "checkInAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm check-in"
+        },
+        "checkOutPhotoPath": {
+          "type": "string",
+          "description": "Đường dẫn ảnh check-out trên Firebase Storage",
+          "maxLength": 300
+        },
+        "checkOutAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm check-out"
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Mã Admin duyệt hoặc import bản ghi",
+          "maxLength": 64
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm duyệt bản ghi (serverTimestamp)"
+        }
+      },
+      "required": [
+        "eventId",
+        "semesterId",
+        "studentCode",
+        "fullName",
+        "className",
+        "note",
+        "source",
+        "status",
+        "checkInPhotoPath",
+        "checkInAt",
+        "checkOutPhotoPath",
+        "checkOutAt",
+        "reviewedBy",
+        "reviewedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/Semester" },
+      "description": "Danh sách học kỳ"
+    },
+    "/users/{studentCode}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Danh sách người dùng (sinh viên và quản trị viên) theo mã sinh viên viết hoa"
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Danh sách sự kiện rèn luyện theo học kỳ"
+    },
+    "/participations/{participationId}": {
+      "schema": { "$ref": "#/entities/Participation" },
+      "description": "Danh sách bản ghi tham gia sự kiện ({eventId}_{studentCode})"
+    }
+  }
+}
