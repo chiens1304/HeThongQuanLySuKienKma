@@ -87,7 +87,7 @@ export const OnboardingView: React.FC = () => {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Ví dụ: Nguyễn Văn An"
-              className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent"
+              className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
             />
           </div>
 
@@ -106,14 +106,14 @@ export const OnboardingView: React.FC = () => {
               value={className}
               onChange={(e) => setClassName(e.target.value.toUpperCase())}
               placeholder="Ví dụ: CT7A, AT19B, DT6A"
-              className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent"
+              className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
             />
           </div>
 
           <button
             type="submit"
             disabled={saving}
-            className="w-full min-h-[48px] bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
+            className="w-full min-h-[48px] bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>{saving ? 'Đang lưu hồ sơ...' : 'Hoàn tất & Vào hệ thống'}</span>
@@ -124,7 +124,7 @@ export const OnboardingView: React.FC = () => {
           <button
             type="button"
             onClick={logout}
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 flex items-center gap-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer"
+            className="text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 flex items-center gap-1.5 py-2 px-3.5 rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Đăng xuất</span>

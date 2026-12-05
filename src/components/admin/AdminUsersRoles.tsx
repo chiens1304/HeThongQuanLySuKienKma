@@ -188,7 +188,7 @@ export const AdminUsersRoles: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Nhập mã sinh viên hoặc họ tên..."
-                className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
               />
             </div>
           </div>
@@ -204,7 +204,7 @@ export const AdminUsersRoles: React.FC = () => {
               id="users-class-select"
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
             >
               <option value="ALL">Tất cả các lớp ({availableClasses.length} lớp)</option>
               {availableClasses.map((cls) => (
@@ -226,7 +226,7 @@ export const AdminUsersRoles: React.FC = () => {
               id="users-role-select"
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value as 'ALL' | 'student' | 'admin')}
-              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
             >
               <option value="ALL">Tất cả vai trò</option>
               <option value="student">Sinh viên (student)</option>
@@ -338,7 +338,7 @@ export const AdminUsersRoles: React.FC = () => {
                             setInspectSemesterId(selectedSemesterId);
                             setInspectedUser(u);
                           }}
-                          className="h-8 px-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          className="h-8 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Hồ sơ</span>
@@ -348,7 +348,7 @@ export const AdminUsersRoles: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleRequestRoleToggle(u)}
-                            className="h-8 px-2.5 text-xs font-semibold text-slate-800 border border-slate-300 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            className="h-8 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
                           >
                             <Shield className="w-3.5 h-3.5" />
                             <span>Bổ nhiệm Admin</span>
@@ -363,7 +363,7 @@ export const AdminUsersRoles: React.FC = () => {
                                 ? 'Không thể tự gỡ quyền Admin của chính mình'
                                 : 'Thu hồi quyền Admin'
                             }
-                            className="h-8 px-2.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            className="h-8 px-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
                           >
                             <ShieldAlert className="w-3.5 h-3.5" />
                             <span>{isSelf ? 'Admin hiện tại' : 'Thu hồi Admin'}</span>
@@ -493,7 +493,7 @@ export const AdminUsersRoles: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setInspectedUser(null)}
-                className="h-9 px-4 bg-slate-900 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                className="h-9 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Đóng hồ sơ
               </button>
@@ -510,9 +510,9 @@ export const AdminUsersRoles: React.FC = () => {
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-6 shadow-lg">
-            <div className="flex items-center gap-3 text-slate-900 mb-3">
+            <div className="flex items-center gap-3 text-red-600 mb-3">
               <Shield className="w-6 h-6 shrink-0" />
-              <h3 className="text-base font-bold">
+              <h3 className="text-base font-bold text-slate-900">
                 {roleChangeTarget.nextRole === 'admin'
                   ? 'Xác nhận bổ nhiệm quyền Admin'
                   : 'Xác nhận thu hồi quyền Admin'}
@@ -549,18 +549,14 @@ export const AdminUsersRoles: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRoleChangeTarget(null)}
-                className="h-10 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-xl cursor-pointer"
               >
                 Hủy bỏ
               </button>
               <button
                 type="button"
                 onClick={handleConfirmRoleChange}
-                className={`h-10 px-4 text-xs font-semibold text-white rounded-xl cursor-pointer ${
-                  roleChangeTarget.nextRole === 'admin'
-                    ? 'bg-slate-900 hover:bg-slate-800'
-                    : 'bg-red-600 hover:bg-red-700'
-                }`}
+                className="h-10 px-4 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl cursor-pointer"
               >
                 {roleChangeTarget.nextRole === 'admin'
                   ? 'Xác nhận bổ nhiệm'

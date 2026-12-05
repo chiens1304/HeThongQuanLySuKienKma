@@ -224,7 +224,7 @@ export const LoginView: React.FC = () => {
                       setLocalError(null);
                     }}
                     placeholder="ct110159@actvn.edu.vn"
-                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent"
+                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
                   />
                 </div>
 
@@ -239,7 +239,7 @@ export const LoginView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => switchMode('forgot')}
-                      className="text-xs font-semibold text-slate-700 hover:text-slate-950 hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-orange-600 hover:text-orange-700 hover:underline cursor-pointer"
                     >
                       Quên mật khẩu?
                     </button>
@@ -255,7 +255,7 @@ export const LoginView: React.FC = () => {
                         setLocalError(null);
                       }}
                       placeholder="Nhập mật khẩu của bạn"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
                     />
                     <button
                       type="button"
@@ -271,7 +271,7 @@ export const LoginView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full min-h-[48px] px-5 py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full min-h-[48px] px-5 py-3 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>{submitting ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
@@ -282,7 +282,7 @@ export const LoginView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => switchMode('register')}
-                  className="w-full min-h-[44px] px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Đăng ký tài khoản mới</span>
@@ -295,7 +295,7 @@ export const LoginView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => switchMode('forgot')}
-                    className="font-semibold text-slate-800 underline hover:text-slate-950 cursor-pointer"
+                    className="font-semibold text-orange-600 underline hover:text-orange-700 cursor-pointer"
                   >
                     Quên mật khẩu
                   </button>{' '}
@@ -312,7 +312,7 @@ export const LoginView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="min-h-[36px] px-2.5 py-1.5 -ml-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Quay lại đăng nhập</span>
@@ -351,7 +351,7 @@ export const LoginView: React.FC = () => {
                       setLocalError(null);
                     }}
                     placeholder="ct110159@actvn.edu.vn"
-                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                   />
                 </div>
 
@@ -373,7 +373,7 @@ export const LoginView: React.FC = () => {
                         setLocalError(null);
                       }}
                       placeholder="Nguyễn Văn An"
-                      className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                   </div>
 
@@ -394,7 +394,7 @@ export const LoginView: React.FC = () => {
                         setLocalError(null);
                       }}
                       placeholder="CT7A, AT19B..."
-                      className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                   </div>
                 </div>
@@ -417,7 +417,7 @@ export const LoginView: React.FC = () => {
                         setLocalError(null);
                       }}
                       placeholder="Tối thiểu 6 ký tự"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                     <button
                       type="button"
@@ -448,7 +448,7 @@ export const LoginView: React.FC = () => {
                         setLocalError(null);
                       }}
                       placeholder="Nhập lại mật khẩu"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                     <button
                       type="button"
@@ -470,7 +470,7 @@ export const LoginView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full min-h-[48px] px-5 py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
+                  className="w-full min-h-[48px] px-5 py-3 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>
@@ -488,14 +488,14 @@ export const LoginView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="min-h-[36px] px-2.5 py-1.5 -ml-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Quay lại đăng nhập</span>
                 </button>
               </div>
 
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-900 flex items-center justify-center mb-4">
+              <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mb-4">
                 <KeyRound className="w-6 h-6" />
               </div>
 
@@ -548,14 +548,14 @@ export const LoginView: React.FC = () => {
                       setLocalError(null);
                     }}
                     placeholder="ct110159@actvn.edu.vn"
-                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full min-h-[48px] px-5 py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full min-h-[48px] px-5 py-3 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Mail className="w-4 h-4" />
                   <span>

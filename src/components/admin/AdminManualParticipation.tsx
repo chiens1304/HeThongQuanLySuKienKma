@@ -203,7 +203,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               id="manual-event-select"
               value={targetEventId}
               onChange={(e) => setTargetEventId(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
             >
               {semesterEvents.map((evt) => (
                 <option key={evt.id} value={evt.id}>
@@ -224,7 +224,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               id="manual-class-filter"
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
             >
               <option value="ALL">Tất cả các lớp ({users.length} SV)</option>
               {availableClasses.map((cls) => (
@@ -250,7 +250,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Nhập mã SV (VD: CT110159) hoặc tên..."
-                className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
               />
             </div>
           </div>
@@ -310,7 +310,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
                         aria-label={`Đánh dấu tham gia cho ${stu.studentCode}`}
                         checked={isApproved}
                         onChange={() => handleToggleStudent(stu, isApproved)}
-                        className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                        className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-red-600 cursor-pointer"
                       />
                     </td>
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">
@@ -341,7 +341,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
                           }))
                         }
                         placeholder="Nhập ghi chú (VD: Ban tổ chức, bù điểm danh)..."
-                        className="w-full min-w-[200px] h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        className="w-full min-w-[200px] h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
                       />
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -350,14 +350,14 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
                           <button
                             type="button"
                             onClick={() => handleUpdateNoteOnly(stu)}
-                            className="h-8 px-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer"
+                            className="h-8 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg cursor-pointer"
                           >
                             Lưu ghi chú
                           </button>
                           <button
                             type="button"
                             onClick={() => handleToggleStudent(stu, true)}
-                            className="h-8 px-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                            className="h-8 px-2.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Gỡ</span>
@@ -367,7 +367,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
                         <button
                           type="button"
                           onClick={() => handleToggleStudent(stu, false)}
-                          className="h-8 px-3 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                          className="h-8 px-3 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                         >
                           <UserCheck className="w-3.5 h-3.5" />
                           <span>Thêm tham gia</span>
@@ -414,7 +414,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               value={quickCode}
               onChange={(e) => setQuickCode(e.target.value.toUpperCase())}
               placeholder="VD: CT110299"
-              className="w-full h-10 px-3 text-xs font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-xs font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
             />
           </div>
 
@@ -431,7 +431,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               value={quickName}
               onChange={(e) => setQuickName(e.target.value)}
               placeholder="VD: Đặng Quốc Huy"
-              className="w-full h-10 px-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
             />
           </div>
 
@@ -448,7 +448,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               value={quickClass}
               onChange={(e) => setQuickClass(e.target.value.toUpperCase())}
               placeholder="VD: CT7B"
-              className="w-full h-10 px-3 text-xs font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-xs font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
             />
           </div>
 
@@ -465,13 +465,13 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
               value={quickNote}
               onChange={(e) => setQuickNote(e.target.value)}
               placeholder="VD: Điểm danh bổ sung"
-              className="w-full h-10 px-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-10 px-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
             />
           </div>
 
           <button
             type="submit"
-            className="h-10 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Thêm & Duyệt</span>

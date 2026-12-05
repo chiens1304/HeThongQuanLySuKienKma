@@ -219,7 +219,7 @@ export const StudentPortal: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewMode('admin')}
-              className="min-h-[36px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[36px] px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
               <span>Quay lại Admin</span>
@@ -248,7 +248,7 @@ export const StudentPortal: React.FC = () => {
                   id="student-semester-select"
                   value={selectedSemesterId}
                   onChange={(e) => setSelectedSemesterId(e.target.value)}
-                  className="w-full h-11 px-3 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  className="w-full h-11 px-3 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
                 >
                   {semesters.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -276,8 +276,8 @@ export const StudentPortal: React.FC = () => {
                     onClick={() => setStatusFilter(tab.id)}
                     className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                       statusFilter === tab.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-orange-500 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-orange-700'
                     }`}
                   >
                     {tab.label}
@@ -357,7 +357,7 @@ export const StudentPortal: React.FC = () => {
                 id="points-semester-select"
                 value={selectedSemesterId}
                 onChange={(e) => setSelectedSemesterId(e.target.value)}
-                className="w-full h-11 px-3 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full h-11 px-3 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
               >
                 {semesters.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -367,17 +367,17 @@ export const StudentPortal: React.FC = () => {
               </select>
             </div>
 
-            <div className="bg-slate-900 text-white rounded-2xl p-6">
-              <div className="text-xs font-medium text-slate-300">
+            <div className="bg-red-600 text-white rounded-2xl p-6">
+              <div className="text-xs font-medium text-red-100">
                 Tổng điểm rèn luyện sự kiện ({currentSemesterName})
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-4xl font-bold tabular-nums tracking-tight">
                   {totalApprovedPoints}
                 </span>
-                <span className="text-sm text-slate-300 font-medium">điểm được duyệt</span>
+                <span className="text-sm text-red-100 font-medium">điểm được duyệt</span>
               </div>
-              <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-300">
+              <div className="mt-3 pt-3 border-t border-red-500 flex items-center justify-between text-xs text-red-100">
                 <span>Số sự kiện đã hoàn thành:</span>
                 <span className="tabular-nums font-bold text-white">
                   {completedHistory.length} sự kiện
@@ -444,7 +444,7 @@ export const StudentPortal: React.FC = () => {
             {/* Thông tin sinh viên (Chỉ đọc) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5">
               <div className="flex items-center gap-3.5 pb-4 border-b border-slate-100">
-                <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-red-600 text-white flex items-center justify-center font-bold text-base shrink-0">
                   {currentUser.fullName.charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
@@ -531,7 +531,7 @@ export const StudentPortal: React.FC = () => {
                         setPwError(null);
                       }}
                       placeholder="Nhập mật khẩu hiện tại"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                     <button
                       type="button"
@@ -562,7 +562,7 @@ export const StudentPortal: React.FC = () => {
                         setPwError(null);
                       }}
                       placeholder="Nhập mật khẩu mới"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                     <button
                       type="button"
@@ -593,7 +593,7 @@ export const StudentPortal: React.FC = () => {
                         setPwError(null);
                       }}
                       placeholder="Nhập lại mật khẩu mới"
-                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full h-11 pl-3.5 pr-11 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                     />
                     <button
                       type="button"
@@ -617,7 +617,7 @@ export const StudentPortal: React.FC = () => {
                 <button
                   type="submit"
                   disabled={pwChanging}
-                  className="w-full min-h-[48px] px-4 py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full min-h-[48px] px-4 py-3 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <KeyRound className="w-4 h-4" />
                   <span>{pwChanging ? 'Đang xác thực & cập nhật...' : 'Cập nhật mật khẩu mới'}</span>
@@ -630,7 +630,7 @@ export const StudentPortal: React.FC = () => {
               <button
                 type="button"
                 onClick={logout}
-                className="w-full min-h-[48px] px-4 py-3 bg-red-50 hover:bg-red-100 text-red-700 font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 bg-orange-500 hover:bg-orange-600 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Đăng xuất khỏi hệ thống</span>
@@ -747,7 +747,7 @@ export const StudentPortal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedEvent(null)}
-                className="w-full min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+                className="w-full min-h-[44px] bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
               >
                 Đóng
               </button>
@@ -767,12 +767,12 @@ export const StudentPortal: React.FC = () => {
             onClick={() => setActiveTab('events')}
             className={`relative flex flex-col items-center justify-center min-h-[48px] transition-colors cursor-pointer ${
               activeTab === 'events'
-                ? 'text-slate-900 font-bold'
-                : 'text-slate-500 hover:text-slate-800 font-medium'
+                ? 'text-red-600 font-bold'
+                : 'text-slate-500 hover:text-orange-600 font-medium'
             }`}
           >
             {activeTab === 'events' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-slate-900 rounded-b-full" />
+              <span className="absolute top-0 inset-x-8 h-0.5 bg-red-600 rounded-b-full" />
             )}
             <Calendar className="w-5 h-5" />
             <span className="text-[11px] mt-1">Sự kiện</span>
@@ -783,12 +783,12 @@ export const StudentPortal: React.FC = () => {
             onClick={() => setActiveTab('points')}
             className={`relative flex flex-col items-center justify-center min-h-[48px] transition-colors cursor-pointer ${
               activeTab === 'points'
-                ? 'text-slate-900 font-bold'
-                : 'text-slate-500 hover:text-slate-800 font-medium'
+                ? 'text-red-600 font-bold'
+                : 'text-slate-500 hover:text-orange-600 font-medium'
             }`}
           >
             {activeTab === 'points' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-slate-900 rounded-b-full" />
+              <span className="absolute top-0 inset-x-8 h-0.5 bg-red-600 rounded-b-full" />
             )}
             <Award className="w-5 h-5" />
             <span className="text-[11px] mt-1">Điểm rèn luyện</span>
@@ -799,12 +799,12 @@ export const StudentPortal: React.FC = () => {
             onClick={() => setActiveTab('profile')}
             className={`relative flex flex-col items-center justify-center min-h-[48px] transition-colors cursor-pointer ${
               activeTab === 'profile'
-                ? 'text-slate-900 font-bold'
-                : 'text-slate-500 hover:text-slate-800 font-medium'
+                ? 'text-red-600 font-bold'
+                : 'text-slate-500 hover:text-orange-600 font-medium'
             }`}
           >
             {activeTab === 'profile' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-slate-900 rounded-b-full" />
+              <span className="absolute top-0 inset-x-8 h-0.5 bg-red-600 rounded-b-full" />
             )}
             <User className="w-5 h-5" />
             <span className="text-[11px] mt-1">Cá nhân</span>

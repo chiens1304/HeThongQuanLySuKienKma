@@ -194,7 +194,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
             <button
               type="button"
               onClick={handleDownloadTemplate}
-              className="h-9 px-3.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-9 px-3.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Tải file mẫu (.xlsx)</span>
@@ -203,7 +203,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
             <button
               type="button"
               onClick={handleLoadSampleIntoPreview}
-              className="h-9 px-3.5 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-9 px-3.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>Xem thử dữ liệu mẫu</span>
@@ -223,7 +223,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
               id="import-event-select"
               value={targetEventId}
               onChange={(e) => setTargetEventId(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full h-11 px-3.5 text-sm font-medium bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
             >
               {semesterEvents.map((evt) => (
                 <option key={evt.id} value={evt.id}>
@@ -252,7 +252,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="h-11 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0"
+                className="h-11 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0"
               >
                 <Upload className="w-4 h-4" />
                 <span>Chọn file Excel từ máy tính</span>
@@ -328,7 +328,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                   <button
                     type="button"
                     onClick={handleRemoveAllErrorRows}
-                    className="h-10 px-3.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="h-10 px-3.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Loại bỏ tất cả dòng lỗi ({previewStats.errors.length})</span>
@@ -339,7 +339,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                   type="button"
                   disabled={saving || previewStats.validAttended.length === 0}
                   onClick={handleConfirmSave}
-                  className="h-10 px-5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="h-10 px-5 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>
@@ -458,7 +458,7 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                           type="button"
                           onClick={() => handleRemoveRow(row.rowIndex)}
                           aria-label={`Loại bỏ dòng ${row.rowIndex}`}
-                          className="h-7 px-2 text-xs font-semibold text-red-600 hover:bg-red-100 rounded-lg transition-colors cursor-pointer"
+                          className="h-7 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg transition-colors cursor-pointer"
                         >
                           Loại bỏ
                         </button>
