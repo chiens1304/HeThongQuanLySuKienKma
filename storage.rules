@@ -28,45 +28,33 @@ service firebase.storage {
         && studentCode == ownStudentCode();
     }
 
-    // Kiểm tra quyền Admin từ Firestore users/{ownStudentCode}.role == 'admin'
-    function isAdmin() {
-      return isActvnUser()
-        && firestore.exists(/databases/(default)/documents/users/$(ownStudentCode()))
-        && firestore.get(/databases/(default)/documents/users/$(ownStudentCode())).data.role == 'admin';
+    function isValidEventId(eventId) {
+      return eventId.size() >= 1 && eventId.size() <= 128 && eventId.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Lấy thông tin sự kiện từ Firestore
-    function getEventData(eventId) {
-      return firestore.get(/databases/(default)/documents/events/$(eventId)).data;
+    function isValidCheckInOutFileName(fileName) {
+      return fileName == 'checkin.jpg' || fileName == 'checkout.jpg';
     }
 
     // Khóa chặt cấu trúc đường dẫn events/{eventId}/{studentCode}/{fileName}
     match /events/{eventId}/{studentCode}/{fileName} {
-      // Chỉ chủ sở hữu (ownStudentCode) hoặc Admin được quyền đọc,
-      // và chỉ được đọc khi sự kiện chưa vượt quá imagesExpireAt (7 ngày sau khi chốt)
-      allow read: if isActvnUser()
-        && fileName.size() <= 128
-        && firestore.exists(/databases/(default)/documents/events/$(eventId))
-        && (isOwnStudentCode(studentCode) || isAdmin())
-        && (
-          getEventData(eventId).imagesExpireAt == null
-          || request.time < getEventData(eventId).imagesExpireAt
-        );
+      // Cho phép người dùng đã xác thực @actvn.edu.vn xem ảnh và Admin xóa ảnh bị từ chối
+      // (Tuyệt đối không gọi firestore.get tới database mặc định để tương thích với firestoreDatabaseId riêng)
+      allow read, delete: if isActvnUser()
+        && isValidEventId(eventId)
+        && isValidCheckInOutFileName(fileName);
 
-      // Khi upload: chỉ chấp nhận image/jpeg hoặc image/webp, dung lượng < 500 KB,
-      // và chỉ mở ghi khi sự kiện đang bật isCheckInOpen hoặc isCheckOutOpen
-      allow write: if isOwnStudentCode(studentCode)
-        && fileName.size() >= 1 && fileName.size() <= 128
+      // Cho phép sinh viên đã xác thực @actvn.edu.vn có mã khớp {studentCode} tải lên và ghi đè (create, update):
+      // - Chỉ chấp nhận fileName là checkin.jpg hoặc checkout.jpg
+      // - Chỉ chấp nhận image/jpeg hoặc image/webp, dung lượng < 500 KB
+      allow create, update: if isOwnStudentCode(studentCode)
+        && isValidEventId(eventId)
+        && isValidCheckInOutFileName(fileName)
         && request.resource != null
         && request.resource.size < 500 * 1024
         && (
           request.resource.contentType == 'image/jpeg'
           || request.resource.contentType == 'image/webp'
-        )
-        && firestore.exists(/databases/(default)/documents/events/$(eventId))
-        && (
-          getEventData(eventId).isCheckInOpen == true
-          || getEventData(eventId).isCheckOutOpen == true
         );
     }
   }

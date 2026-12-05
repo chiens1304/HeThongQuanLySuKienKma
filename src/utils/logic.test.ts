@@ -8,6 +8,12 @@ import {
   computeImagesExpireAt,
   canAdminToggleRole,
   calculateApprovedPointsForSemester,
+  computeAttendanceAndPoints,
+  cleanDecimalPoints,
+  buildWatermarkText,
+  buildExportParticipationExcelRows,
+  evaluateFlexibleWindow,
+  computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
 } from './logic';
 import { EventDoc, ParticipationDoc } from '../types/models';
@@ -67,14 +73,46 @@ test('canAdminToggleRole blocks self-demotion and allows promoting other account
   assert.equal(otherCheck.reason, null);
 });
 
-test('calculateApprovedPointsForSemester sums points only for status == approved in selected semester', () => {
+test('computeAttendanceAndPoints preserves decimal points (0.5, 1.5, 2.5) for full and half participation', () => {
+  // Sự kiện 3 điểm: Tham gia đủ -> 3 điểm, Tham gia một nửa -> 1.5 điểm
+  const full3 = computeAttendanceAndPoints('approved', 'approved', 3);
+  assert.equal(full3.attendanceLevel, 'full');
+  assert.equal(full3.earnedPoints, 3);
+  assert.equal(full3.resultLabel, 'Tham gia đủ');
+
+  const half3CheckInOnly = computeAttendanceAndPoints('approved', 'none', 3);
+  assert.equal(half3CheckInOnly.attendanceLevel, 'half');
+  assert.equal(half3CheckInOnly.earnedPoints, 1.5);
+  assert.equal(half3CheckInOnly.resultLabel, 'Tham gia một nửa');
+
+  const half3CheckOutOnly = computeAttendanceAndPoints('rejected', 'approved', 3);
+  assert.equal(half3CheckOutOnly.attendanceLevel, 'half');
+  assert.equal(half3CheckOutOnly.earnedPoints, 1.5);
+  assert.equal(half3CheckOutOnly.resultLabel, 'Tham gia một nửa');
+
+  // Sự kiện 1 điểm: Tham gia một nửa -> 0.5 điểm
+  const half1 = computeAttendanceAndPoints('approved', 'none', 1);
+  assert.equal(half1.earnedPoints, 0.5);
+
+  // Sự kiện 5 điểm: Tham gia một nửa -> 2.5 điểm
+  const half5 = computeAttendanceAndPoints('none', 'approved', 5);
+  assert.equal(half5.earnedPoints, 2.5);
+
+  // Không được duyệt mốc nào -> 0 điểm
+  const none = computeAttendanceAndPoints('pending_review', 'none', 5);
+  assert.equal(none.attendanceLevel, 'none');
+  assert.equal(none.earnedPoints, 0);
+  assert.equal(none.overallStatus, 'pending_review');
+});
+
+test('calculateApprovedPointsForSemester sums decimal points accurately without rounding to integer', () => {
   const eventsById: Record<string, EventDoc> = {
     evt1: {
       id: 'evt1',
-      title: 'Hội thảo An toàn thông tin',
+      title: 'Sự kiện 3 điểm',
       semesterId: 'sem1',
       eventDate: new Date(),
-      points: 10,
+      points: 3,
       description: '',
       status: 'finalized',
       isCheckInOpen: false,
@@ -86,10 +124,10 @@ test('calculateApprovedPointsForSemester sums points only for status == approved
     },
     evt2: {
       id: 'evt2',
-      title: 'Ngày hội Hiến máu',
+      title: 'Sự kiện 1 điểm',
       semesterId: 'sem1',
       eventDate: new Date(),
-      points: 15,
+      points: 1,
       description: '',
       status: 'finalized',
       isCheckInOpen: false,
@@ -107,11 +145,13 @@ test('calculateApprovedPointsForSemester sums points only for status == approved
       eventId: 'evt1',
       semesterId: 'sem1',
       studentCode: 'CT110159',
-      fullName: 'Nguyễn Văn A',
+      fullName: 'Trần Hoàng Bảo',
       className: 'CT7A',
-      note: '',
-      source: 'excel_import',
+      note: 'Tham gia một nửa',
+      source: 'web_checkin',
       status: 'approved',
+      attendanceLevel: 'half',
+      earnedPoints: 1.5,
       checkInPhotoPath: null,
       checkInAt: null,
       checkOutPhotoPath: null,
@@ -124,21 +164,98 @@ test('calculateApprovedPointsForSemester sums points only for status == approved
       eventId: 'evt2',
       semesterId: 'sem1',
       studentCode: 'CT110159',
-      fullName: 'Nguyễn Văn A',
+      fullName: 'Trần Hoàng Bảo',
       className: 'CT7A',
-      note: '',
-      source: 'web_checkin',
-      status: 'pending_review',
+      note: 'Tham gia đủ',
+      source: 'manual',
+      status: 'approved',
+      attendanceLevel: 'full',
+      earnedPoints: 1,
       checkInPhotoPath: null,
       checkInAt: null,
       checkOutPhotoPath: null,
       checkOutAt: null,
-      reviewedBy: null,
+      reviewedBy: 'CT110001',
       reviewedAt: null,
     },
   ];
 
-  assert.equal(calculateApprovedPointsForSemester(participations, eventsById, 'sem1'), 10);
+  assert.equal(cleanDecimalPoints(1.5 + 1), 2.5);
+  assert.equal(calculateApprovedPointsForSemester(participations, eventsById, 'sem1'), 2.5);
+});
+
+test('buildWatermarkText and buildExportParticipationExcelRows format required fields accurately', () => {
+  const d = new Date(2026, 11, 6, 8, 15, 30); // 06/12/2026 08:15:30
+  const wm = buildWatermarkText('Trần Hoàng Bảo', 'ct110159', 'CHECK-IN', d);
+  assert.equal(wm, 'Trần Hoàng Bảo | CT110159 | 06/12/2026 08:15:30 | CHECK-IN');
+
+  const evt: EventDoc = {
+    id: 'evt_test',
+    title: 'Hội thảo KMA',
+    semesterId: 'sem1',
+    eventDate: d,
+    points: 5,
+    description: '',
+    status: 'ongoing',
+    isCheckInOpen: true,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: d,
+  };
+
+  const rows = buildExportParticipationExcelRows(evt, [
+    {
+      id: 'evt_test_CT110159',
+      eventId: 'evt_test',
+      semesterId: 'sem1',
+      studentCode: 'CT110159',
+      fullName: 'Trần Hoàng Bảo',
+      className: 'CT7A',
+      note: '',
+      source: 'manual',
+      status: 'approved',
+      attendanceLevel: 'half',
+      earnedPoints: 2.5,
+      registeredAt: d,
+      checkInPhotoPath: null,
+      checkInAt: d,
+      checkOutPhotoPath: null,
+      checkOutAt: null,
+      reviewedBy: 'CT110001',
+      reviewedAt: d,
+    },
+  ]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]['Mã sinh viên'], 'CT110159');
+  assert.equal(rows[0]['Kết quả tham gia'], 'Tham gia một nửa');
+  assert.equal(rows[0]['Điểm rèn luyện'], 2.5);
+});
+
+test('evaluateFlexibleWindow and computeDefaultRegistrationEndAt evaluate open/upcoming/closed states', () => {
+  const evtDate = new Date(2026, 11, 20, 8, 0, 0);
+  const defaultClose = computeDefaultRegistrationEndAt(evtDate);
+  assert.equal(defaultClose.getDate(), 19);
+  assert.equal(defaultClose.getHours(), 22);
+  assert.equal(defaultClose.getMinutes(), 0);
+
+  const openWindow = evaluateFlexibleWindow({
+    isToggleOpen: true,
+    startAt: new Date(Date.now() - 60000),
+    endAt: new Date(Date.now() + 600000),
+  });
+  assert.equal(openWindow.isOpen, true);
+  assert.equal(openWindow.badge, 'Đang mở');
+
+  const closedToggle = evaluateFlexibleWindow({
+    isToggleOpen: false,
+    startAt: new Date(Date.now() - 60000),
+    endAt: new Date(Date.now() + 600000),
+  });
+  assert.equal(closedToggle.isOpen, false);
+  assert.equal(closedToggle.badge, 'Đã đóng');
 });
 
 test('parseAttendanceSheetRows skips top title/blank rows and parses 6 required columns accurately', () => {

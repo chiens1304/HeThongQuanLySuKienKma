@@ -44,7 +44,7 @@ test('Phase 0 Dirty Dozen security rules invariants verification', () => {
     'Must enforce role == student, uid == request.auth.uid, promotedBy == null on initial student profile creation'
   );
 
-  // 5. Student first-time link to Excel-imported profile: resource.data.uid == null, request.resource.data.uid == request.auth.uid, request.resource.data.role == resource.data.role
+  // 5. Student first-time link to Excel-imported profile
   assert.ok(
     firestoreRules.includes('resource.data.uid == null') &&
       firestoreRules.includes('request.resource.data.uid == request.auth.uid') &&
@@ -56,5 +56,29 @@ test('Phase 0 Dirty Dozen security rules invariants verification', () => {
   assert.ok(
     firestoreRules.includes('studentCode != ownStudentCode()'),
     'Must block admin from revoking their own admin role'
+  );
+
+  // 7. Phase 2: Student participation create must be status == 'registered' and earnedPoints == 0
+  assert.ok(
+    firestoreRules.includes("incoming().status == 'registered'") &&
+      firestoreRules.includes('incoming().earnedPoints == 0'),
+    'Student create participation must strictly enforce status == registered and earnedPoints == 0'
+  );
+
+  // 8. Phase 2: Student participation update forbids self-approval and protects earnedPoints/attendanceLevel
+  assert.ok(
+    firestoreRules.includes("incoming().status != 'approved'") &&
+      firestoreRules.includes("incoming().checkInStatus != 'approved'") &&
+      firestoreRules.includes("incoming().checkOutStatus != 'approved'") &&
+      firestoreRules.includes('data.earnedPoints is int || data.earnedPoints is float'),
+    'Student update participation must forbid self-approval and earnedPoints must support int or float'
+  );
+
+  // 9. Phase 2: Storage rules must only allow checkin.jpg or checkout.jpg, < 500KB, and avoid /databases/(default)
+  assert.ok(
+    storageRules.includes("fileName == 'checkin.jpg' || fileName == 'checkout.jpg'") &&
+      storageRules.includes('500 * 1024') &&
+      !storageRules.includes('/databases/(default)'),
+    'storage.rules must lock fileName to checkin.jpg/checkout.jpg, < 500KB, and avoid /databases/(default)'
   );
 });

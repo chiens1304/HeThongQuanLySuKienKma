@@ -1,7 +1,32 @@
-import { EventDoc, ExcelParsedRow, ExcelParseResult, ParticipationDoc } from '../types/models';
+import {
+  AttendanceLevel,
+  EventDoc,
+  ExcelParsedRow,
+  ExcelParseResult,
+  MilestoneReviewStatus,
+  ParticipationDoc,
+  ParticipationStatus,
+} from '../types/models';
 
 export const STUDENT_CODE_REGEX = /^[A-Z0-9_-]{2,32}$/;
 export const ACTVN_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@actvn\.edu\.vn$/i;
+
+/**
+ * Làm sạch sai số dấu phẩy động, tuyệt đối KHÔNG làm tròn thành số nguyên
+ * để bảo toàn các mức điểm thập phân như 0.5, 1.25, 1.5, 2.5...
+ */
+export function cleanDecimalPoints(val: unknown): number {
+  const num = Number(val);
+  if (Number.isNaN(num) || !Number.isFinite(num)) return 0;
+  return Number(num.toFixed(2));
+}
+
+/**
+ * Định dạng hiển thị số điểm (giữ nguyên phần thập phân nếu có, ví dụ 1.5 -> "1.5", 10.00 -> "10")
+ */
+export function formatPoints(val: unknown): string {
+  return String(cleanDecimalPoints(val));
+}
 
 /**
  * Kiểm tra email phải kết thúc bằng @actvn.edu.vn và tách phần trước dấu @ chuyển thành IN HOA làm studentCode
@@ -204,21 +229,172 @@ export function canAdminToggleRole(
 }
 
 /**
- * Tính tổng điểm rèn luyện trong học kỳ đang chọn (chỉ cộng các bản ghi status == 'approved')
+ * Tính toán mức độ tham gia (full / half / none) và số điểm thực nhận (earnedPoints, giữ nguyên số thập phân)
+ * dựa trên trạng thái duyệt của 2 mốc Check-in và Check-out.
+ */
+export function computeAttendanceAndPoints(
+  checkInStatus: MilestoneReviewStatus | null | undefined,
+  checkOutStatus: MilestoneReviewStatus | null | undefined,
+  eventPoints: number
+): {
+  attendanceLevel: AttendanceLevel;
+  earnedPoints: number;
+  overallStatus: ParticipationStatus;
+  resultLabel: 'Tham gia đủ' | 'Tham gia một nửa' | 'Chưa tham gia';
+  hasPendingMilestone: boolean;
+} {
+  const ci = checkInStatus || 'none';
+  const co = checkOutStatus || 'none';
+  const basePts = cleanDecimalPoints(eventPoints);
+  const hasPendingMilestone = ci === 'pending_review' || co === 'pending_review';
+
+  if (ci === 'approved' && co === 'approved') {
+    return {
+      attendanceLevel: 'full',
+      earnedPoints: basePts,
+      overallStatus: 'approved',
+      resultLabel: 'Tham gia đủ',
+      hasPendingMilestone: false,
+    };
+  }
+
+  if (ci === 'approved' || co === 'approved') {
+    return {
+      attendanceLevel: 'half',
+      earnedPoints: cleanDecimalPoints(basePts / 2),
+      overallStatus: 'approved',
+      resultLabel: 'Tham gia một nửa',
+      hasPendingMilestone,
+    };
+  }
+
+  if (hasPendingMilestone) {
+    return {
+      attendanceLevel: 'none',
+      earnedPoints: 0,
+      overallStatus: 'pending_review',
+      resultLabel: 'Chưa tham gia',
+      hasPendingMilestone: true,
+    };
+  }
+
+  if (ci === 'rejected' || co === 'rejected') {
+    return {
+      attendanceLevel: 'none',
+      earnedPoints: 0,
+      overallStatus: 'rejected',
+      resultLabel: 'Chưa tham gia',
+      hasPendingMilestone: false,
+    };
+  }
+
+  return {
+    attendanceLevel: 'none',
+    earnedPoints: 0,
+    overallStatus: 'registered',
+    resultLabel: 'Chưa tham gia',
+    hasPendingMilestone: false,
+  };
+}
+
+/**
+ * Trả về thông tin kết quả tham gia & điểm rèn luyện (số thập phân chính xác) của 1 bản ghi ParticipationDoc
+ */
+export function getParticipationResultSummary(
+  p: ParticipationDoc | null | undefined,
+  eventPoints: number
+): {
+  attendanceLevel: AttendanceLevel;
+  resultLabel: 'Tham gia đủ' | 'Tham gia một nửa' | 'Chưa tham gia';
+  earnedPoints: number;
+} {
+  const basePts = cleanDecimalPoints(eventPoints);
+  if (!p) {
+    return {
+      attendanceLevel: 'none',
+      resultLabel: 'Chưa tham gia',
+      earnedPoints: 0,
+    };
+  }
+
+  if (p.attendanceLevel === 'full') {
+    const pts =
+      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : basePts;
+    return {
+      attendanceLevel: 'full',
+      resultLabel: 'Tham gia đủ',
+      earnedPoints: pts,
+    };
+  }
+
+  if (p.attendanceLevel === 'half') {
+    const pts =
+      typeof p.earnedPoints === 'number'
+        ? cleanDecimalPoints(p.earnedPoints)
+        : cleanDecimalPoints(basePts / 2);
+    return {
+      attendanceLevel: 'half',
+      resultLabel: 'Tham gia một nửa',
+      earnedPoints: pts,
+    };
+  }
+
+  // Kiểm tra theo checkInStatus / checkOutStatus nếu có
+  if (p.checkInStatus === 'approved' && p.checkOutStatus === 'approved') {
+    return {
+      attendanceLevel: 'full',
+      resultLabel: 'Tham gia đủ',
+      earnedPoints: basePts,
+    };
+  }
+  if (p.checkInStatus === 'approved' || p.checkOutStatus === 'approved') {
+    return {
+      attendanceLevel: 'half',
+      resultLabel: 'Tham gia một nửa',
+      earnedPoints: cleanDecimalPoints(basePts / 2),
+    };
+  }
+
+  // Tương thích ngược với các bản ghi cũ (Excel import hoặc manual cũ có status == 'approved')
+  if (p.status === 'approved' && p.attendanceLevel !== 'none') {
+    const pts =
+      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : basePts;
+    return {
+      attendanceLevel: 'full',
+      resultLabel: 'Tham gia đủ',
+      earnedPoints: pts,
+    };
+  }
+
+  return {
+    attendanceLevel: 'none',
+    resultLabel: 'Chưa tham gia',
+    earnedPoints: 0,
+  };
+}
+
+/**
+ * Tính tổng điểm rèn luyện trong học kỳ đang chọn (bảo toàn tuyệt đối số thập phân như 0.5, 1.5, 2.5...)
  */
 export function calculateApprovedPointsForSemester(
   participations: ParticipationDoc[],
   eventsById: Record<string, EventDoc>,
   semesterId: string
 ): number {
-  return participations.reduce((sum, p) => {
-    if (p.semesterId !== semesterId || p.status !== 'approved') {
+  const rawSum = participations.reduce((sum, p) => {
+    if (p.semesterId !== semesterId) {
       return sum;
     }
     const evt = eventsById[p.eventId];
-    const pts = evt ? Number(evt.points) || 0 : 0;
-    return sum + pts;
+    const basePts = evt ? cleanDecimalPoints(evt.points) : 0;
+    const summary = getParticipationResultSummary(p, basePts);
+    if (summary.earnedPoints > 0) {
+      return sum + summary.earnedPoints;
+    }
+    return sum;
   }, 0);
+
+  return cleanDecimalPoints(rawSum);
 }
 
 /**
@@ -265,6 +441,231 @@ export function formatDateVN(val: unknown, includeTime = false): string {
   const hours = String(d.getHours()).padStart(2, '0');
   const minutes = String(d.getMinutes()).padStart(2, '0');
   return `${day}/${month}/${year} ${hours}:${minutes}`;
+}
+
+/**
+ * Định dạng ngày giờ có giây cho Watermark: dd/MM/yyyy HH:mm:ss
+ */
+export function formatWatermarkTimestamp(val: unknown): string {
+  const d = toDateObject(val) || new Date();
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  const seconds = String(d.getSeconds()).padStart(2, '0');
+  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+}
+
+/**
+ * Tạo chuỗi Watermark chuẩn: Họ và tên | MSSV | dd/MM/yyyy HH:mm:ss | CHECK-IN (hoặc CHECK-OUT)
+ */
+export function buildWatermarkText(
+  fullName: string,
+  studentCode: string,
+  milestone: 'CHECK-IN' | 'CHECK-OUT',
+  capturedAt: Date = new Date()
+): string {
+  const cleanName = fullName.trim() || studentCode;
+  const cleanCode = normalizeStudentCode(studentCode);
+  return `${cleanName} | ${cleanCode} | ${formatWatermarkTimestamp(capturedAt)} | ${milestone}`;
+}
+
+export function toDatetimeLocalInputString(val: unknown): string {
+  const d = toDateObject(val);
+  if (!d) return '';
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
+
+/**
+ * Gợi ý hạn đóng đăng ký mặc định khi tạo sự kiện mới: 22:00 ngày hôm trước ngày diễn ra sự kiện
+ */
+export function computeDefaultRegistrationEndAt(eventDateVal: unknown): Date {
+  const evtDate = toDateObject(eventDateVal) || new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const prevDay = new Date(evtDate.getTime());
+  prevDay.setDate(prevDay.getDate() - 1);
+  prevDay.setHours(22, 0, 0, 0);
+  return prevDay;
+}
+
+export interface AttendanceWindowState {
+  isOpen: boolean;
+  phase: 'not_configured' | 'upcoming' | 'open' | 'expired';
+  badge: 'Sắp mở' | 'Đang mở' | 'Đã đóng';
+  label: string;
+  detail: string;
+}
+
+/**
+ * Đánh giá khung thời gian mở cổng linh hoạt (hỗ trợ Công tắc Bật/Tắt + Thời gian mở + Thời gian đóng hoặc thời lượng phút)
+ */
+export function evaluateFlexibleWindow(params: {
+  isToggleOpen: boolean | undefined;
+  startAt?: unknown;
+  endAt?: unknown;
+  durationMinutes?: number | null;
+  defaultOpenWhenUndefined?: boolean;
+  now?: Date;
+}): AttendanceWindowState {
+  const now = params.now || new Date();
+  const nowMs = now.getTime();
+  const isEnabled =
+    params.isToggleOpen !== undefined
+      ? Boolean(params.isToggleOpen)
+      : Boolean(params.defaultOpenWhenUndefined);
+
+  const startDate = toDateObject(params.startAt);
+  let endDate = toDateObject(params.endAt);
+  if (!endDate && startDate && Number(params.durationMinutes || 0) > 0) {
+    endDate = new Date(startDate.getTime() + Number(params.durationMinutes) * 60 * 1000);
+  }
+
+  if (!isEnabled) {
+    return {
+      isOpen: false,
+      phase: 'not_configured',
+      badge: 'Đã đóng',
+      label: 'Đã đóng',
+      detail:
+        startDate && endDate
+          ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+          : 'Đang tắt bởi Quản trị viên',
+    };
+  }
+
+  if (startDate && nowMs < startDate.getTime()) {
+    return {
+      isOpen: false,
+      phase: 'upcoming',
+      badge: 'Sắp mở',
+      label: 'Chưa tới giờ mở',
+      detail: endDate
+        ? `Mở từ ${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+        : `Mở lúc ${formatDateVN(startDate, true)}`,
+    };
+  }
+
+  if (endDate && nowMs > endDate.getTime()) {
+    return {
+      isOpen: false,
+      phase: 'expired',
+      badge: 'Đã đóng',
+      label: 'Đã hết thời gian',
+      detail: `Đã đóng lúc ${formatDateVN(endDate, true)}`,
+    };
+  }
+
+  if (endDate) {
+    const remainingMin = Math.max(1, Math.ceil((endDate.getTime() - nowMs) / 60000));
+    const remainingText =
+      remainingMin >= 60
+        ? `còn ${Math.floor(remainingMin / 60)}h ${remainingMin % 60}p`
+        : `còn ${remainingMin} phút`;
+    return {
+      isOpen: true,
+      phase: 'open',
+      badge: 'Đang mở',
+      label: `Đang mở (${remainingText})`,
+      detail: startDate
+        ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+        : `Đóng lúc ${formatDateVN(endDate, true)}`,
+    };
+  }
+
+  return {
+    isOpen: true,
+    phase: 'open',
+    badge: 'Đang mở',
+    label: 'Đang mở',
+    detail: startDate ? `Mở từ ${formatDateVN(startDate, true)}` : 'Cổng đang mở tự do',
+  };
+}
+
+/**
+ * Đánh giá trạng thái cổng Đăng ký của 1 sự kiện
+ */
+export function evaluateEventRegistrationWindow(
+  evt: EventDoc,
+  now: Date = new Date()
+): AttendanceWindowState {
+  if (evt.status === 'finalized' || evt.status === 'reviewing') {
+    return {
+      isOpen: false,
+      phase: 'expired',
+      badge: 'Đã đóng',
+      label: 'Đã đóng đăng ký',
+      detail: 'Sự kiện đã kết thúc hoặc đã chốt danh sách',
+    };
+  }
+  return evaluateFlexibleWindow({
+    isToggleOpen: evt.isRegistrationOpen,
+    startAt: evt.registrationStartAt,
+    endAt: evt.registrationEndAt,
+    defaultOpenWhenUndefined: evt.status === 'upcoming' || evt.status === 'ongoing',
+    now,
+  });
+}
+
+export function evaluateAttendanceWindow(
+  startAt: unknown,
+  durationMinutes: number | null | undefined,
+  fallbackIsOpen: boolean,
+  now: Date = new Date(),
+  endAt?: unknown
+): AttendanceWindowState {
+  return evaluateFlexibleWindow({
+    isToggleOpen: fallbackIsOpen,
+    startAt,
+    endAt,
+    durationMinutes,
+    defaultOpenWhenUndefined: fallbackIsOpen,
+    now,
+  });
+}
+
+/**
+ * Tạo dữ liệu bảng Xuất Excel danh sách tham gia (9 cột chuẩn theo PHẦN 4.3)
+ */
+export interface ExportParticipationExcelRow {
+  STT: number;
+  'Mã sinh viên': string;
+  'Họ và tên': string;
+  Lớp: string;
+  'Thời gian đăng ký': string;
+  'Thời gian Check-in': string;
+  'Thời gian Check-out': string;
+  'Kết quả tham gia': 'Tham gia đủ' | 'Tham gia một nửa' | 'Chưa tham gia';
+  'Điểm rèn luyện': number;
+}
+
+export function buildExportParticipationExcelRows(
+  event: EventDoc,
+  eventParticipations: ParticipationDoc[]
+): ExportParticipationExcelRow[] {
+  const sorted = [...eventParticipations].sort((a, b) =>
+    a.studentCode.localeCompare(b.studentCode)
+  );
+
+  return sorted.map((p, idx) => {
+    const summary = getParticipationResultSummary(p, event.points);
+    const regTime = p.registeredAt ? formatDateVN(p.registeredAt, true) : '—';
+    const ciTime = p.checkInAt ? formatDateVN(p.checkInAt, true) : '—';
+    const coTime = p.checkOutAt ? formatDateVN(p.checkOutAt, true) : '—';
+
+    return {
+      STT: idx + 1,
+      'Mã sinh viên': p.studentCode,
+      'Họ và tên': p.fullName,
+      Lớp: p.className,
+      'Thời gian đăng ký': regTime,
+      'Thời gian Check-in': ciTime,
+      'Thời gian Check-out': coTime,
+      'Kết quả tham gia': summary.resultLabel,
+      'Điểm rèn luyện': summary.earnedPoints,
+    };
+  });
 }
 
 /**

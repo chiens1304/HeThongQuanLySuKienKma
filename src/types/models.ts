@@ -8,6 +8,10 @@ export type ParticipationSource = 'excel_import' | 'manual' | 'web_checkin';
 
 export type ParticipationStatus = 'registered' | 'pending_review' | 'approved' | 'rejected';
 
+export type MilestoneReviewStatus = 'none' | 'pending_review' | 'approved' | 'rejected';
+
+export type AttendanceLevel = 'none' | 'half' | 'full';
+
 /**
  * 1. semesters/{semesterId}
  */
@@ -43,8 +47,19 @@ export interface EventDoc {
   points: number;
   description: string;
   status: EventStatus;
+  // Cài đặt cổng Đăng ký
+  isRegistrationOpen?: boolean;
+  registrationStartAt?: Timestamp | Date | null;
+  registrationEndAt?: Timestamp | Date | null;
+  // Cài đặt cổng Check-in & Check-out
   isCheckInOpen: boolean;
   isCheckOutOpen: boolean;
+  checkInStartAt?: Timestamp | Date | null;
+  checkInEndAt?: Timestamp | Date | null;
+  checkInDurationMinutes?: number | null;
+  checkOutStartAt?: Timestamp | Date | null;
+  checkOutEndAt?: Timestamp | Date | null;
+  checkOutDurationMinutes?: number | null;
   finalizedAt: Timestamp | Date | null;
   imagesExpireAt: Timestamp | Date | null;
   imagesPurgedAt: Timestamp | Date | null;
@@ -64,10 +79,20 @@ export interface ParticipationDoc {
   note: string;
   source: ParticipationSource;
   status: ParticipationStatus;
+  registeredAt?: Timestamp | Date | null;
+  // Mốc Check-in
   checkInPhotoPath: string | null;
+  checkInPhotoUrl?: string | null;
   checkInAt: Timestamp | Date | null;
+  checkInStatus?: MilestoneReviewStatus | null;
+  // Mốc Check-out
   checkOutPhotoPath: string | null;
+  checkOutPhotoUrl?: string | null;
   checkOutAt: Timestamp | Date | null;
+  checkOutStatus?: MilestoneReviewStatus | null;
+  // Kết quả tham gia & điểm rèn luyện (hỗ trợ số thập phân 0.5, 1.5, 2.5...)
+  attendanceLevel?: AttendanceLevel | null;
+  earnedPoints?: number | null;
   reviewedBy: string | null;
   reviewedAt: Timestamp | Date | null;
 }

@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Award,
   Calendar,
+  Camera,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -10,8 +11,9 @@ import {
   EyeOff,
   KeyRound,
   LayoutDashboard,
+  Lock,
   LogOut,
-  QrCode,
+  RefreshCw,
   User,
   X,
   XCircle,
@@ -20,9 +22,14 @@ import { useApp } from '../../context/AppContext';
 import { EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
 import {
   calculateApprovedPointsForSemester,
+  evaluateEventRegistrationWindow,
+  evaluateFlexibleWindow,
   formatDateVN,
+  formatPoints,
+  getParticipationResultSummary,
   toDateObject,
 } from '../../utils/logic';
+import { CameraCaptureModal, CapturedWatermarkPhoto } from './CameraCaptureModal';
 
 type StudentTab = 'events' | 'points' | 'profile';
 type EventFilterStatus = 'all' | 'upcoming' | 'ended';
@@ -43,6 +50,8 @@ export const StudentPortal: React.FC = () => {
     events,
     participations,
     setViewMode,
+    registerForEvent,
+    submitStudentMilestonePhoto,
     changePasswordOnWeb,
     logout,
   } = useApp();
@@ -50,6 +59,23 @@ export const StudentPortal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StudentTab>('events');
   const [statusFilter, setStatusFilter] = useState<EventFilterStatus>('all');
   const [selectedEvent, setSelectedEvent] = useState<EventDoc | null>(null);
+  const [registeringEventId, setRegisteringEventId] = useState<string | null>(null);
+  const [registerError, setRegisterError] = useState<string | null>(null);
+  const [registerSuccess, setRegisterSuccess] = useState<string | null>(null);
+
+  const [submittingPhoto, setSubmittingPhoto] = useState(false);
+
+  // State mở Camera trực tiếp và xem ảnh phóng to
+  const [cameraModalState, setCameraModalState] = useState<{
+    eventId: string;
+    eventTitle: string;
+    milestone: 'checkin' | 'checkout';
+  } | null>(null);
+  const [previewPhotoModal, setPreviewPhotoModal] = useState<{
+    url: string;
+    title: string;
+    timestamp: string;
+  } | null>(null);
 
   // State đổi mật khẩu trực tiếp trên web
   const [currentPassword, setCurrentPassword] = useState('');
@@ -114,12 +140,23 @@ export const StudentPortal: React.FC = () => {
 
   const completedHistory = useMemo(() => {
     return myParticipations
-      .filter((p) => p.semesterId === selectedSemesterId && p.status === 'approved')
-      .map((p) => ({
-        participation: p,
-        event: eventsById[p.eventId],
-      }))
-      .filter((item) => Boolean(item.event))
+      .filter((p) => {
+        if (p.semesterId !== selectedSemesterId) return false;
+        const evt = eventsById[p.eventId];
+        if (!evt) return false;
+        const summary = getParticipationResultSummary(p, evt.points);
+        return summary.earnedPoints > 0;
+      })
+      .map((p) => {
+        const event = eventsById[p.eventId];
+        const summary = getParticipationResultSummary(p, event.points);
+        return {
+          participation: p,
+          event,
+          earnedPoints: summary.earnedPoints,
+          resultText: summary.resultLabel,
+        };
+      })
       .sort((a, b) => {
         const da = toDateObject(a.event.eventDate)?.getTime() || 0;
         const db = toDateObject(b.event.eventDate)?.getTime() || 0;
@@ -134,19 +171,41 @@ export const StudentPortal: React.FC = () => {
     const myPart = myParticipationByEventId[evt.id];
     const isEnded = evt.status === 'finalized' || evt.status === 'reviewing';
 
-    if (myPart?.status === 'approved') {
+    if (myPart) {
+      const summary = getParticipationResultSummary(myPart, evt.points);
+      if (summary.earnedPoints > 0) {
+        return {
+          label: `${summary.resultLabel} · +${formatPoints(summary.earnedPoints)} điểm`,
+          toneClass: 'text-emerald-700 font-semibold',
+          icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />,
+        };
+      }
+
+      const hasPendingReview =
+        myPart.checkInStatus === 'pending_review' ||
+        myPart.checkOutStatus === 'pending_review' ||
+        myPart.status === 'pending_review';
+
+      if (hasPendingReview) {
+        return {
+          label: 'Đã gửi ảnh · Đang chờ duyệt',
+          toneClass: 'text-amber-700 font-semibold',
+          icon: <Clock className="w-4 h-4 text-amber-600 shrink-0" />,
+        };
+      }
+
+      if (myPart.checkInStatus === 'rejected' || myPart.checkOutStatus === 'rejected') {
+        return {
+          label: 'Ảnh bị từ chối · Cần chụp lại',
+          toneClass: 'text-red-700 font-semibold',
+          icon: <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />,
+        };
+      }
+
       return {
-        label: `Đã tham gia · +${evt.points} điểm`,
+        label: 'Đã đăng ký tham gia',
         toneClass: 'text-emerald-700 font-semibold',
         icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />,
-      };
-    }
-
-    if (myPart?.status === 'pending_review' || myPart?.status === 'registered') {
-      return {
-        label: 'Đang chờ duyệt',
-        toneClass: 'text-amber-700 font-semibold',
-        icon: <Clock className="w-4 h-4 text-amber-600 shrink-0" />,
       };
     }
 
@@ -159,10 +218,52 @@ export const StudentPortal: React.FC = () => {
     }
 
     return {
-      label: 'Chưa diễn ra',
+      label: 'Chưa đăng ký',
       toneClass: 'text-blue-700 font-medium',
       icon: <Calendar className="w-4 h-4 text-blue-600 shrink-0" />,
     };
+  };
+
+  const handleRegisterSelectedEvent = async (eventId: string) => {
+    setRegisterError(null);
+    setRegisterSuccess(null);
+    setRegisteringEventId(eventId);
+    try {
+      await registerForEvent(eventId);
+      setRegisterSuccess('Đã đăng ký tham gia sự kiện thành công!');
+    } catch (err: unknown) {
+      setRegisterError(
+        err instanceof Error ? err.message : 'Không thể đăng ký sự kiện.'
+      );
+    } finally {
+      setRegisteringEventId(null);
+    }
+  };
+
+  const handleConfirmMilestonePhoto = async (
+    eventId: string,
+    milestone: 'checkin' | 'checkout',
+    captured: CapturedWatermarkPhoto
+  ) => {
+    setRegisterError(null);
+    setRegisterSuccess(null);
+    setSubmittingPhoto(true);
+    try {
+      await submitStudentMilestonePhoto({
+        eventId,
+        milestone,
+        blob: captured.blob,
+        dataUrl: captured.dataUrl,
+      });
+      setRegisterSuccess(
+        milestone === 'checkin'
+          ? 'Đã gửi ảnh Check-in thành công (trạng thái: Chờ duyệt)!'
+          : 'Đã gửi ảnh Check-out thành công (trạng thái: Chờ duyệt)!'
+      );
+      setCameraModalState(null);
+    } finally {
+      setSubmittingPhoto(false);
+    }
   };
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
@@ -209,7 +310,7 @@ export const StudentPortal: React.FC = () => {
           />
           <div className="truncate">
             <span className="text-sm font-bold text-slate-900 tracking-tight">
-              Cổng Sinh viên ACTVN
+              Hệ thống sự kiện - KMA
             </span>
           </div>
         </div>
@@ -303,7 +404,11 @@ export const StudentPortal: React.FC = () => {
                     <button
                       key={evt.id}
                       type="button"
-                      onClick={() => setSelectedEvent(evt)}
+                      onClick={() => {
+                        setRegisterError(null);
+                        setRegisterSuccess(null);
+                        setSelectedEvent(evt);
+                      }}
                       className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200 rounded-2xl p-4 transition-colors cursor-pointer block"
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -311,7 +416,7 @@ export const StudentPortal: React.FC = () => {
                           {evt.title}
                         </h2>
                         <span className="tabular-nums text-sm font-bold text-emerald-700 shrink-0">
-                          +{evt.points} điểm
+                          +{formatPoints(evt.points)} điểm
                         </span>
                       </div>
 
@@ -373,12 +478,12 @@ export const StudentPortal: React.FC = () => {
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-4xl font-bold tabular-nums tracking-tight">
-                  {totalApprovedPoints}
+                  {formatPoints(totalApprovedPoints)}
                 </span>
                 <span className="text-sm text-red-100 font-medium">điểm được duyệt</span>
               </div>
               <div className="mt-3 pt-3 border-t border-red-500 flex items-center justify-between text-xs text-red-100">
-                <span>Số sự kiện đã hoàn thành:</span>
+                <span>Số sự kiện đã được ghi nhận điểm:</span>
                 <span className="tabular-nums font-bold text-white">
                   {completedHistory.length} sự kiện
                 </span>
@@ -404,7 +509,7 @@ export const StudentPortal: React.FC = () => {
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {completedHistory.map(({ participation, event }) => (
+                  {completedHistory.map(({ participation, event, earnedPoints, resultText }) => (
                     <button
                       key={participation.id}
                       type="button"
@@ -415,10 +520,12 @@ export const StudentPortal: React.FC = () => {
                         <div className="text-sm font-semibold text-slate-900 truncate">
                           {event.title}
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                           <span className="font-mono tabular-nums">
                             {formatDateVN(event.eventDate)}
                           </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-emerald-700">{resultText}</span>
                           {participation.note && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -428,7 +535,7 @@ export const StudentPortal: React.FC = () => {
                         </div>
                       </div>
                       <div className="tabular-nums text-sm font-bold text-emerald-700 shrink-0">
-                        +{event.points} điểm
+                        +{formatPoints(earnedPoints)} điểm
                       </div>
                     </button>
                   ))}
@@ -641,116 +748,543 @@ export const StudentPortal: React.FC = () => {
       </main>
 
       {/* Màn hình Chi tiết sự kiện */}
-      {selectedEvent && (
+      {selectedEvent && (() => {
+        const activeEvt = eventsById[selectedEvent.id] || selectedEvent;
+        const myPart = myParticipationByEventId[activeEvt.id];
+        const regWindow = evaluateEventRegistrationWindow(activeEvt);
+        const ciWindow = evaluateFlexibleWindow({
+          isToggleOpen: activeEvt.isCheckInOpen,
+          startAt: activeEvt.checkInStartAt,
+          endAt: activeEvt.checkInEndAt,
+          durationMinutes: activeEvt.checkInDurationMinutes,
+        });
+        const coWindow = evaluateFlexibleWindow({
+          isToggleOpen: activeEvt.isCheckOutOpen,
+          startAt: activeEvt.checkOutStartAt,
+          endAt: activeEvt.checkOutEndAt,
+          durationMinutes: activeEvt.checkOutDurationMinutes,
+        });
+
+        const ciStatus =
+          myPart?.checkInStatus || (myPart?.checkInAt ? 'pending_review' : 'none');
+        const coStatus =
+          myPart?.checkOutStatus || (myPart?.checkOutAt ? 'pending_review' : 'none');
+
+        const partSummary = myPart
+          ? getParticipationResultSummary(myPart, activeEvt.points)
+          : null;
+
+        const renderMilestoneBadge = (status: string) => {
+          if (status === 'approved') {
+            return (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                <CheckCircle2 className="w-3 h-3" />
+                Đã duyệt
+              </span>
+            );
+          }
+          if (status === 'pending_review') {
+            return (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold">
+                <Clock className="w-3 h-3" />
+                Chờ duyệt
+              </span>
+            );
+          }
+          if (status === 'rejected') {
+            return (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-100 text-red-800 text-[11px] font-bold">
+                <XCircle className="w-3 h-3" />
+                Bị từ chối
+              </span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
+              Chưa điểm danh
+            </span>
+          );
+        };
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-detail-title"
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500">
+                  Chi tiết sự kiện rèn luyện
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegisterError(null);
+                    setRegisterSuccess(null);
+                    setSelectedEvent(null);
+                  }}
+                  aria-label="Đóng chi tiết sự kiện"
+                  className="min-h-[40px] min-w-[40px] -mr-2 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span
+                      className={`text-xs font-bold ${
+                        EVENT_STATUS_LABELS[activeEvt.status].colorClass
+                      }`}
+                    >
+                      {EVENT_STATUS_LABELS[activeEvt.status].text}
+                    </span>
+                    <span className="tabular-nums text-sm font-bold text-emerald-700">
+                      +{formatPoints(activeEvt.points)} điểm rèn luyện
+                    </span>
+                  </div>
+                  <h2
+                    id="event-detail-title"
+                    className="text-lg font-bold text-slate-900 leading-snug"
+                  >
+                    {activeEvt.title}
+                  </h2>
+                  <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                    Thời gian tổ chức: {formatDateVN(activeEvt.eventDate, true)}
+                  </p>
+                </div>
+
+                {registerError && (
+                  <div
+                    role="alert"
+                    className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-800 font-medium flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>{registerError}</span>
+                  </div>
+                )}
+
+                {registerSuccess && (
+                  <div
+                    role="status"
+                    className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900 font-medium flex items-center gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{registerSuccess}</span>
+                  </div>
+                )}
+
+                {/* 1. KHỐI CỔNG ĐĂNG KÝ THAM GIA */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">
+                        1. Đăng ký tham gia sự kiện ({currentUser.studentCode})
+                      </div>
+                      {myPart ? (
+                        <div className="mt-1.5 space-y-0.5">
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-700">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Đã đăng ký tham gia</span>
+                          </div>
+                          {myPart.registeredAt && (
+                            <p className="text-[11px] font-mono text-slate-500">
+                              Thời gian đăng ký: {formatDateVN(myPart.registeredAt, true)}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 space-y-1">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                            <span
+                              className={
+                                regWindow.isOpen
+                                  ? 'text-emerald-700 font-bold'
+                                  : 'text-red-700 font-bold'
+                              }
+                            >
+                              {regWindow.isOpen ? 'Đang mở đăng ký' : 'Đã đóng đăng ký'}
+                            </span>
+                            <span>·</span>
+                            <span className="font-mono text-[11px] text-slate-500">
+                              {regWindow.detail}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {!myPart && (
+                      regWindow.isOpen ? (
+                        <button
+                          type="button"
+                          disabled={registeringEventId === activeEvt.id}
+                          onClick={() => handleRegisterSelectedEvent(activeEvt.id)}
+                          className="h-10 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer shrink-0"
+                        >
+                          {registeringEventId === activeEvt.id
+                            ? 'Đang đăng ký...'
+                            : 'Đăng ký tham gia'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="h-10 px-3.5 bg-slate-200 text-slate-500 text-xs font-semibold rounded-xl cursor-not-allowed shrink-0 flex items-center gap-1.5"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Đã đóng đăng ký</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* 2. KHỐI ĐIỂM DANH CHỤP ẢNH CHECK-IN / CHECK-OUT */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                      <Camera className="w-4 h-4 text-red-600 shrink-0" />
+                      <span>2. Điểm danh chụp ảnh Check-in / Check-out</span>
+                    </div>
+                    {partSummary && (
+                      <span className="text-xs font-bold text-emerald-700">
+                        {partSummary.resultLabel} (+{formatPoints(partSummary.earnedPoints)} đ)
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Khóa bắt buộc đã đăng ký mới được điểm danh */}
+                  {!myPart ? (
+                    <div className="space-y-3">
+                      <div
+                        role="alert"
+                        className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 font-semibold flex items-start gap-2"
+                      >
+                        <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>Bạn chưa đăng ký sự kiện này nên không thể điểm danh</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled
+                          className="h-10 px-3 bg-slate-200 text-slate-500 text-xs font-semibold rounded-xl cursor-not-allowed flex items-center justify-center gap-1.5"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Chụp ảnh Check-in</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          className="h-10 px-3 bg-slate-200 text-slate-500 text-xs font-semibold rounded-xl cursor-not-allowed flex items-center justify-center gap-1.5"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Chụp ảnh Check-out</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {/* MỐC CHECK-IN */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                Mốc Check-in
+                              </span>
+                              {renderMilestoneBadge(ciStatus)}
+                            </div>
+                            <div className="mt-1 text-[11px] text-slate-500">
+                              <span
+                                className={
+                                  ciWindow.isOpen
+                                    ? 'font-bold text-emerald-700'
+                                    : 'font-semibold text-slate-600'
+                                }
+                              >
+                                {ciWindow.label}
+                              </span>{' '}
+                              · <span className="font-mono">{ciWindow.detail}</span>
+                            </div>
+                            {myPart.checkInAt && (
+                              <div className="mt-0.5 text-[11px] font-mono text-slate-600">
+                                Thời gian ghi nhận: {formatDateVN(myPart.checkInAt, true)}
+                              </div>
+                            )}
+                          </div>
+
+                          {myPart.checkInPhotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewPhotoModal({
+                                  url: myPart.checkInPhotoUrl!,
+                                  title: `Ảnh Check-in · ${currentUser.studentCode}`,
+                                  timestamp: formatDateVN(myPart.checkInAt, true),
+                                })
+                              }
+                              className="group relative w-16 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 cursor-pointer bg-slate-900"
+                              title="Bấm để xem rõ ảnh Check-in đã nộp"
+                            >
+                              <img
+                                src={myPart.checkInPhotoUrl}
+                                alt="Ảnh Check-in đã nộp"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                              <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-semibold text-center py-0.5">
+                                Xem ảnh
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {ciStatus === 'rejected' && (
+                          <div
+                            role="alert"
+                            className="bg-red-50 border border-red-200 rounded-lg p-2.5 text-xs text-red-800 font-semibold flex items-start gap-2"
+                          >
+                            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                            <span>
+                              Ảnh trước đã bị từ chối, vui lòng chụp và gửi lại
+                            </span>
+                          </div>
+                        )}
+
+                        {ciStatus !== 'approved' && (
+                          ciWindow.isOpen ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCameraModalState({
+                                  eventId: activeEvt.id,
+                                  eventTitle: activeEvt.title,
+                                  milestone: 'checkin',
+                                })
+                              }
+                              className={`w-full h-10 px-3.5 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                                ciStatus === 'none'
+                                  ? 'bg-red-600 hover:bg-red-700'
+                                  : 'bg-orange-500 hover:bg-orange-600'
+                              }`}
+                            >
+                              {ciStatus === 'none' ? (
+                                <>
+                                  <Camera className="w-4 h-4" />
+                                  <span>Chụp ảnh Check-in</span>
+                                </>
+                              ) : (
+                                <>
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  <span>Chụp & gửi lại ảnh mới</span>
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full h-9 px-3 bg-slate-200 text-slate-500 text-xs font-semibold rounded-xl cursor-not-allowed flex items-center justify-center gap-1.5"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Cổng Check-in đang đóng</span>
+                            </button>
+                          )
+                        )}
+                      </div>
+
+                      {/* MỐC CHECK-OUT */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                Mốc Check-out
+                              </span>
+                              {renderMilestoneBadge(coStatus)}
+                            </div>
+                            <div className="mt-1 text-[11px] text-slate-500">
+                              <span
+                                className={
+                                  coWindow.isOpen
+                                    ? 'font-bold text-emerald-700'
+                                    : 'font-semibold text-slate-600'
+                                }
+                              >
+                                {coWindow.label}
+                              </span>{' '}
+                              · <span className="font-mono">{coWindow.detail}</span>
+                            </div>
+                            {myPart.checkOutAt && (
+                              <div className="mt-0.5 text-[11px] font-mono text-slate-600">
+                                Thời gian ghi nhận: {formatDateVN(myPart.checkOutAt, true)}
+                              </div>
+                            )}
+                          </div>
+
+                          {myPart.checkOutPhotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewPhotoModal({
+                                  url: myPart.checkOutPhotoUrl!,
+                                  title: `Ảnh Check-out · ${currentUser.studentCode}`,
+                                  timestamp: formatDateVN(myPart.checkOutAt, true),
+                                })
+                              }
+                              className="group relative w-16 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 cursor-pointer bg-slate-900"
+                              title="Bấm để xem rõ ảnh Check-out đã nộp"
+                            >
+                              <img
+                                src={myPart.checkOutPhotoUrl}
+                                alt="Ảnh Check-out đã nộp"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                              <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-semibold text-center py-0.5">
+                                Xem ảnh
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {coStatus === 'rejected' && (
+                          <div
+                            role="alert"
+                            className="bg-red-50 border border-red-200 rounded-lg p-2.5 text-xs text-red-800 font-semibold flex items-start gap-2"
+                          >
+                            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                            <span>
+                              Ảnh trước đã bị từ chối, vui lòng chụp và gửi lại
+                            </span>
+                          </div>
+                        )}
+
+                        {coStatus !== 'approved' && (
+                          coWindow.isOpen ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCameraModalState({
+                                  eventId: activeEvt.id,
+                                  eventTitle: activeEvt.title,
+                                  milestone: 'checkout',
+                                })
+                              }
+                              className={`w-full h-10 px-3.5 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                                coStatus === 'none'
+                                  ? 'bg-red-600 hover:bg-red-700'
+                                  : 'bg-orange-500 hover:bg-orange-600'
+                              }`}
+                            >
+                              {coStatus === 'none' ? (
+                                <>
+                                  <Camera className="w-4 h-4" />
+                                  <span>Chụp ảnh Check-out</span>
+                                </>
+                              ) : (
+                                <>
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  <span>Chụp & gửi lại ảnh mới</span>
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full h-9 px-3 bg-slate-200 text-slate-500 text-xs font-semibold rounded-xl cursor-not-allowed flex items-center justify-center gap-1.5"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Cổng Check-out đang đóng</span>
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="text-xs font-bold text-slate-700 mb-1.5">
+                    Nội dung & Yêu cầu sự kiện
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                    {activeEvt.description || 'Chưa có mô tả chi tiết cho sự kiện này.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegisterError(null);
+                    setRegisterSuccess(null);
+                    setSelectedEvent(null);
+                  }}
+                  className="w-full min-h-[44px] bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Chụp ảnh Camera trực tiếp với Watermark & Xem lại trước khi gửi */}
+      {cameraModalState && (
+        <CameraCaptureModal
+          isOpen={true}
+          onClose={() => setCameraModalState(null)}
+          studentName={currentUser.fullName}
+          studentCode={currentUser.studentCode}
+          eventTitle={cameraModalState.eventTitle}
+          milestone={cameraModalState.milestone}
+          isSubmitting={submittingPhoto}
+          onConfirmSubmit={(captured) =>
+            handleConfirmMilestonePhoto(
+              cameraModalState.eventId,
+              cameraModalState.milestone,
+              captured
+            )
+          }
+        />
+      )}
+
+      {/* Lightbox xem ảnh đã nộp rõ nét */}
+      {previewPhotoModal && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="event-detail-title"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">
-                Chi tiết sự kiện rèn luyện
-              </span>
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-white">
+              <div>
+                <h3 className="text-sm font-bold">{previewPhotoModal.title}</h3>
+                <p className="text-xs text-slate-400 font-mono">
+                  Ghi nhận lúc: {previewPhotoModal.timestamp}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setSelectedEvent(null)}
-                aria-label="Đóng chi tiết sự kiện"
-                className="min-h-[40px] min-w-[40px] -mr-2 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                onClick={() => setPreviewPhotoModal(null)}
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            <div className="p-5 overflow-y-auto space-y-5">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span
-                    className={`text-xs font-bold ${
-                      EVENT_STATUS_LABELS[selectedEvent.status].colorClass
-                    }`}
-                  >
-                    {EVENT_STATUS_LABELS[selectedEvent.status].text}
-                  </span>
-                  <span className="tabular-nums text-sm font-bold text-emerald-700">
-                    +{selectedEvent.points} điểm rèn luyện
-                  </span>
-                </div>
-                <h2
-                  id="event-detail-title"
-                  className="text-lg font-bold text-slate-900 leading-snug"
-                >
-                  {selectedEvent.title}
-                </h2>
-                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
-                  Thời gian tổ chức: {formatDateVN(selectedEvent.eventDate, true)}
-                </p>
-              </div>
-
-              {(() => {
-                const myPart = myParticipationByEventId[selectedEvent.id];
-                const isEnded =
-                  selectedEvent.status === 'finalized' || selectedEvent.status === 'reviewing';
-
-                if (isEnded || myPart) {
-                  const state = renderPersonalParticipationState(selectedEvent);
-                  return (
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
-                      <div className="text-xs font-semibold text-slate-500">
-                        Trạng thái ghi nhận cá nhân ({currentUser.studentCode})
-                      </div>
-                      <div className="flex items-center gap-2 text-sm">
-                        {state.icon}
-                        <span className={state.toneClass}>{state.label}</span>
-                      </div>
-                      {myPart?.note && (
-                        <div className="text-xs text-slate-600 pt-1 border-t border-slate-200/80">
-                          Ghi chú: {myPart.note}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                      <QrCode className="w-4 h-4 text-slate-700" />
-                      <span>Cổng điểm danh trực tuyến</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Check-in:{' '}
-                      <span className="font-semibold text-slate-900">
-                        {selectedEvent.isCheckInOpen ? 'Đang mở' : 'Chưa mở'}
-                      </span>{' '}
-                      · Check-out:{' '}
-                      <span className="font-semibold text-slate-900">
-                        {selectedEvent.isCheckOutOpen ? 'Đang mở' : 'Chưa mở'}
-                      </span>
-                    </p>
-                  </div>
-                );
-              })()}
-
-              <div>
-                <h3 className="text-xs font-bold text-slate-700 mb-1.5">
-                  Nội dung & Yêu cầu sự kiện
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                  {selectedEvent.description || 'Chưa có mô tả chi tiết cho sự kiện này.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="p-4 border-t border-slate-100 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="w-full min-h-[44px] bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
-              >
-                Đóng
-              </button>
+            <div className="p-3 bg-black flex items-center justify-center">
+              <img
+                src={previewPhotoModal.url}
+                alt={previewPhotoModal.title}
+                className="max-h-[75vh] w-auto object-contain rounded-lg"
+              />
             </div>
           </div>
         </div>

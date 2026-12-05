@@ -27,11 +27,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase/config';
+import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { auth, db, handleFirestoreError, OperationType, storage } from '../firebase/config';
 import {
+  AttendanceLevel,
   EventDoc,
   EventStatus,
   ExcelParsedRow,
+  MilestoneReviewStatus,
   ParticipationDoc,
   SemesterDoc,
   UserDoc,
@@ -39,8 +42,13 @@ import {
 } from '../types/models';
 import {
   canAdminToggleRole,
+  cleanDecimalPoints,
   clearPendingRegistrationProfile,
+  computeAttendanceAndPoints,
+  computeDefaultRegistrationEndAt,
   computeImagesExpireAt,
+  evaluateEventRegistrationWindow,
+  evaluateFlexibleWindow,
   loadPendingRegistrationProfile,
   normalizeStudentCode,
   savePendingRegistrationProfile,
@@ -102,6 +110,15 @@ interface AppContextValue {
     points: number;
     description: string;
     status: EventStatus;
+    isRegistrationOpen?: boolean;
+    registrationStartAt?: Date | null;
+    registrationEndAt?: Date | null;
+    checkInStartAt?: Date | null;
+    checkInEndAt?: Date | null;
+    checkInDurationMinutes?: number | null;
+    checkOutStartAt?: Date | null;
+    checkOutEndAt?: Date | null;
+    checkOutDurationMinutes?: number | null;
   }) => Promise<void>;
   updateEvent: (
     eventId: string,
@@ -112,6 +129,41 @@ interface AppContextValue {
       points: number;
       description: string;
       status: EventStatus;
+      isRegistrationOpen?: boolean;
+      registrationStartAt?: Date | null;
+      registrationEndAt?: Date | null;
+      checkInStartAt?: Date | null;
+      checkInEndAt?: Date | null;
+      checkInDurationMinutes?: number | null;
+      checkOutStartAt?: Date | null;
+      checkOutEndAt?: Date | null;
+      checkOutDurationMinutes?: number | null;
+    }
+  ) => Promise<void>;
+  updateEventAttendanceSettings: (
+    eventId: string,
+    settings: {
+      checkInStartAt: Date | null;
+      checkInDurationMinutes: number | null;
+      checkOutStartAt: Date | null;
+      checkOutDurationMinutes: number | null;
+    }
+  ) => Promise<void>;
+  updateEventRegistrationSettings: (
+    eventId: string,
+    settings: {
+      isRegistrationOpen: boolean;
+      registrationStartAt: Date | null;
+      registrationEndAt: Date | null;
+    }
+  ) => Promise<void>;
+  updateEventMilestoneSettings: (
+    eventId: string,
+    milestone: 'checkin' | 'checkout',
+    settings: {
+      isOpen: boolean;
+      startAt: Date | null;
+      endAt: Date | null;
     }
   ) => Promise<void>;
   deleteEvent: (eventId: string) => Promise<void>;
@@ -126,12 +178,47 @@ interface AppContextValue {
     fullName: string;
     className: string;
     note: string;
+    attendanceLevel?: 'full' | 'half';
   }) => Promise<void>;
   removeParticipation: (eventId: string, studentCode: string) => Promise<void>;
+  registerForEvent: (eventId: string) => Promise<void>;
+  submitStudentMilestonePhoto: (params: {
+    eventId: string;
+    milestone: 'checkin' | 'checkout';
+    blob: Blob;
+    dataUrl: string;
+  }) => Promise<void>;
+  reviewStudentMilestonePhoto: (params: {
+    eventId: string;
+    studentCode: string;
+    milestone: 'checkin' | 'checkout';
+    decision: 'approved' | 'rejected';
+  }) => Promise<void>;
+  batchApproveEventPendingPhotos: (eventId: string) => Promise<{ approvedCount: number }>;
+  performStudentCheckIn: (eventId: string) => Promise<void>;
+  performStudentCheckOut: (eventId: string) => Promise<void>;
   toggleUserAdminRole: (targetStudentCode: string, nextRole: UserRole) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+function makeDemoWatermarkSvgDataUrl(
+  fullName: string,
+  studentCode: string,
+  timeStr: string,
+  mode: 'CHECK-IN' | 'CHECK-OUT',
+  bgHex: string
+): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+    <rect width="640" height="480" fill="${bgHex}"/>
+    <circle cx="320" cy="185" r="72" fill="#e2e8f0"/>
+    <path d="M200 380 C200 295 440 295 440 380 Z" fill="#cbd5e1"/>
+    <rect x="0" y="428" width="640" height="52" fill="#0f172a" fill-opacity="0.86"/>
+    <rect x="0" y="428" width="640" height="3" fill="${mode === 'CHECK-IN' ? '#dc2626' : '#f97316'}"/>
+    <text x="320" y="459" fill="#ffffff" font-family="monospace" font-size="14" font-weight="bold" text-anchor="middle">${fullName} | ${studentCode} | ${timeStr} | ${mode}</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
 
 const INITIAL_DEMO_SEMESTERS: SemesterDoc[] = [
   {
@@ -221,6 +308,9 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     description:
       'Hội thảo chuyên đề về bảo mật hệ thống mạng, phân tích mã độc và diễn tập thực chiến CTF dành cho sinh viên các khóa An toàn thông tin & Công nghệ thông tin tại Hội trường lớn Học viện Kỹ thuật Mật mã.',
     status: 'finalized',
+    isRegistrationOpen: false,
+    registrationStartAt: new Date('2026-10-10T08:00:00Z'),
+    registrationEndAt: new Date('2026-10-17T15:00:00Z'),
     isCheckInOpen: false,
     isCheckOutOpen: false,
     finalizedAt: new Date('2026-10-20T10:00:00Z'),
@@ -237,6 +327,9 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     description:
       'Chương trình hiến máu nhân đạo thường niên phối hợp cùng Viện Huyết học - Truyền máu Trung ương tổ chức tại Sân nhà A - Học viện Kỹ thuật Mật mã.',
     status: 'finalized',
+    isRegistrationOpen: false,
+    registrationStartAt: new Date('2026-11-01T08:00:00Z'),
+    registrationEndAt: new Date('2026-11-11T15:00:00Z'),
     isCheckInOpen: false,
     isCheckOutOpen: false,
     finalizedAt: new Date('2026-11-14T09:00:00Z'),
@@ -248,13 +341,22 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     id: 'evt_ai_sec_2026',
     title: 'Tọa đàm Nghiên cứu Khoa học & Ứng dụng Mật mã hậu lượng tử',
     semesterId: 'sem_2026_hk1',
-    eventDate: new Date('2026-11-28T13:30:00Z'),
-    points: 10,
+    eventDate: new Date('2026-12-06T08:00:00Z'),
+    points: 3,
     description:
       'Định hướng đề tài nghiên cứu khoa học sinh viên năm học 2026-2027, trao đổi trực tiếp cùng các giảng viên và chuyên gia Ban Cơ yếu Chính phủ.',
-    status: 'reviewing',
-    isCheckInOpen: false,
-    isCheckOutOpen: false,
+    status: 'ongoing',
+    isRegistrationOpen: true,
+    registrationStartAt: new Date(Date.now() - 48 * 3600 * 1000),
+    registrationEndAt: new Date(Date.now() + 24 * 3600 * 1000),
+    isCheckInOpen: true,
+    checkInStartAt: new Date(Date.now() - 3600 * 1000),
+    checkInEndAt: new Date(Date.now() + 4 * 3600 * 1000),
+    checkInDurationMinutes: 240,
+    isCheckOutOpen: true,
+    checkOutStartAt: new Date(Date.now() - 1800 * 1000),
+    checkOutEndAt: new Date(Date.now() + 4 * 3600 * 1000),
+    checkOutDurationMinutes: 240,
     finalizedAt: null,
     imagesExpireAt: null,
     imagesPurgedAt: null,
@@ -265,10 +367,13 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     title: 'Ngày hội Việc làm & Kết nối Doanh nghiệp CNTT - ATTT 2026',
     semesterId: 'sem_2026_hk1',
     eventDate: new Date('2026-12-20T08:00:00Z'),
-    points: 12,
+    points: 5,
     description:
       'Cơ hội thực tập và tuyển dụng trực tiếp từ 30+ doanh nghiệp công nghệ và an toàn thông tin hàng đầu. Sinh viên mang theo thẻ sinh viên khi check-in.',
     status: 'upcoming',
+    isRegistrationOpen: true,
+    registrationStartAt: new Date(Date.now() - 24 * 3600 * 1000),
+    registrationEndAt: new Date('2026-12-19T15:00:00Z'),
     isCheckInOpen: false,
     isCheckOutOpen: false,
     finalizedAt: null,
@@ -285,6 +390,7 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     description:
       'Lễ tuyên dương và trao thưởng các đội tuyển Olympic sinh viên Học viện Kỹ thuật Mật mã đạt giải cấp Quốc gia.',
     status: 'finalized',
+    isRegistrationOpen: false,
     isCheckInOpen: false,
     isCheckOutOpen: false,
     finalizedAt: new Date('2026-04-18T10:00:00Z'),
@@ -305,10 +411,15 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     note: 'Ban tổ chức kỹ thuật',
     source: 'excel_import',
     status: 'approved',
+    registeredAt: new Date('2026-10-12T09:00:00Z'),
     checkInPhotoPath: null,
     checkInAt: null,
+    checkInStatus: 'approved',
     checkOutPhotoPath: null,
     checkOutAt: null,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 15,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-10-19T14:00:00Z'),
   },
@@ -322,10 +433,15 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     note: 'Tham gia đầy đủ 2 phiên',
     source: 'excel_import',
     status: 'approved',
+    registeredAt: new Date('2026-10-14T10:30:00Z'),
     checkInPhotoPath: null,
     checkInAt: null,
+    checkInStatus: 'approved',
     checkOutPhotoPath: null,
     checkOutAt: null,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 15,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-10-19T14:00:00Z'),
   },
@@ -339,10 +455,15 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     note: 'Đội thi CTF vòng chung kết',
     source: 'excel_import',
     status: 'approved',
+    registeredAt: new Date('2026-10-15T11:00:00Z'),
     checkInPhotoPath: null,
     checkInAt: null,
+    checkInStatus: 'approved',
     checkOutPhotoPath: null,
     checkOutAt: null,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 15,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-10-19T14:00:00Z'),
   },
@@ -356,10 +477,15 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     note: 'Đội trưởng tình nguyện viên',
     source: 'manual',
     status: 'approved',
+    registeredAt: new Date('2026-11-05T08:00:00Z'),
     checkInPhotoPath: null,
     checkInAt: null,
+    checkInStatus: 'approved',
     checkOutPhotoPath: null,
     checkOutAt: null,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 20,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-11-13T10:00:00Z'),
   },
@@ -373,46 +499,83 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     note: 'Hiến máu 350ml',
     source: 'excel_import',
     status: 'approved',
+    registeredAt: new Date('2026-11-06T09:15:00Z'),
     checkInPhotoPath: null,
     checkInAt: null,
+    checkInStatus: 'approved',
     checkOutPhotoPath: null,
     checkOutAt: null,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 20,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-11-13T10:00:00Z'),
   },
   {
-    id: 'evt_blood_2026_DT060118',
-    eventId: 'evt_blood_2026',
-    semesterId: 'sem_2026_hk1',
-    studentCode: 'DT060118',
-    fullName: 'Vũ Ngọc Ánh',
-    className: 'DT6A',
-    note: 'Tình nguyện viên điều phối',
-    source: 'excel_import',
-    status: 'approved',
-    checkInPhotoPath: null,
-    checkInAt: null,
-    checkOutPhotoPath: null,
-    checkOutAt: null,
-    reviewedBy: 'CT110001',
-    reviewedAt: new Date('2026-11-13T10:00:00Z'),
-  },
-  {
-    id: 'evt_ai_sec_2026_CT110001',
+    id: 'evt_ai_sec_2026_CT110159',
     eventId: 'evt_ai_sec_2026',
     semesterId: 'sem_2026_hk1',
-    studentCode: 'CT110001',
-    fullName: 'Nguyễn Minh Quân',
+    studentCode: 'CT110159',
+    fullName: 'Trần Hoàng Bảo',
     className: 'CT7A',
-    note: 'Chờ ban chủ nhiệm khoa xác nhận',
+    note: 'Đã nộp ảnh Check-in & Check-out',
     source: 'web_checkin',
     status: 'pending_review',
-    checkInPhotoPath: null,
-    checkInAt: null,
-    checkOutPhotoPath: null,
-    checkOutAt: null,
+    registeredAt: new Date('2026-12-04T09:30:00Z'),
+    checkInPhotoPath: 'events/evt_ai_sec_2026/CT110159/checkin.jpg',
+    checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Trần Hoàng Bảo',
+      'CT110159',
+      '06/12/2026 08:05:12',
+      'CHECK-IN',
+      '#1e293b'
+    ),
+    checkInAt: new Date('2026-12-06T08:05:12Z'),
+    checkInStatus: 'pending_review',
+    checkOutPhotoPath: 'events/evt_ai_sec_2026/CT110159/checkout.jpg',
+    checkOutPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Trần Hoàng Bảo',
+      'CT110159',
+      '06/12/2026 11:15:40',
+      'CHECK-OUT',
+      '#334155'
+    ),
+    checkOutAt: new Date('2026-12-06T11:15:40Z'),
+    checkOutStatus: 'pending_review',
+    attendanceLevel: 'none',
+    earnedPoints: 0,
     reviewedBy: null,
     reviewedAt: null,
+  },
+  {
+    id: 'evt_ai_sec_2026_AT190204',
+    eventId: 'evt_ai_sec_2026',
+    semesterId: 'sem_2026_hk1',
+    studentCode: 'AT190204',
+    fullName: 'Lê Thu Hà',
+    className: 'AT19B',
+    note: 'Đã duyệt Check-in (Tham gia một nửa)',
+    source: 'web_checkin',
+    status: 'approved',
+    registeredAt: new Date('2026-12-04T14:20:00Z'),
+    checkInPhotoPath: 'events/evt_ai_sec_2026/AT190204/checkin.jpg',
+    checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Lê Thu Hà',
+      'AT190204',
+      '06/12/2026 08:02:19',
+      'CHECK-IN',
+      '#1e3a8a'
+    ),
+    checkInAt: new Date('2026-12-06T08:02:19Z'),
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutPhotoUrl: null,
+    checkOutAt: null,
+    checkOutStatus: 'none',
+    attendanceLevel: 'half',
+    earnedPoints: 1.5,
+    reviewedBy: 'CT110001',
+    reviewedAt: new Date('2026-12-06T08:30:00Z'),
   },
 ];
 
@@ -517,9 +680,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const snap = await getDoc(userRef);
       if (snap.exists()) {
         const data = snap.data() as Omit<UserDoc, 'studentCode'>;
-        // Nếu đã tồn tại (từ file Excel cũ của Admin):
-        // Chỉ cập nhật gắn uid: user.uid, email: user.email, updatedAt: serverTimestamp() nếu uid đang trống
-        // Tuyệt đối không ghi đè role, giữ nguyên lịch sử tham gia và điểm rèn luyện
         if (data.uid === null || data.uid === undefined) {
           try {
             await updateDoc(userRef, {
@@ -532,7 +692,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        // Xóa dữ liệu tạm trong localStorage nếu có
         clearPendingRegistrationProfile(check.normalizedEmail);
 
         const loadedUser: UserDoc = {
@@ -550,8 +709,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setOnboardingPending(null);
         setViewMode(loadedUser.role === 'admin' ? 'admin' : 'student');
       } else {
-        // Nếu chưa tồn tại trong Firestore:
-        // Lấy fullName và className từ localStorage đã lưu lúc đăng ký
         const pendingProfile = loadPendingRegistrationProfile(check.normalizedEmail);
         if (pendingProfile && pendingProfile.fullName && pendingProfile.className) {
           try {
@@ -583,7 +740,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             handleFirestoreError(err, OperationType.CREATE, userDocPath);
           }
         } else {
-          // Nếu không có trong localStorage (do đổi thiết bị khi bấm link xác thực), hiện nhanh form nhập Họ tên và Lớp
           setCurrentUser(null);
           setOnboardingPending({
             uid: firebaseUser.uid,
@@ -598,7 +754,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // 1. Theo dõi trạng thái xác thực Firebase (Email & Password + Email Verification Gate)
+  // 1. Theo dõi trạng thái xác thực Firebase
   useEffect(() => {
     if (isDemoMode) return;
 
@@ -618,7 +774,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, [isDemoMode, syncVerifiedUserWithFirestore]);
 
-  // 2. Đồng bộ dữ liệu từ Firestore khi người dùng đã xác thực email và có hồ sơ
+  // 2. Đồng bộ dữ liệu từ Firestore
   useEffect(() => {
     if (isDemoMode || !authReady || !currentUser) return;
 
@@ -656,11 +812,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             title: String(data.title || ''),
             semesterId: String(data.semesterId || ''),
             eventDate: data.eventDate,
-            points: Number(data.points || 0),
+            points: cleanDecimalPoints(data.points),
             description: String(data.description || ''),
             status: (data.status as EventStatus) || 'upcoming',
+            isRegistrationOpen:
+              typeof data.isRegistrationOpen === 'boolean'
+                ? data.isRegistrationOpen
+                : data.status === 'upcoming' || data.status === 'ongoing',
+            registrationStartAt: data.registrationStartAt || null,
+            registrationEndAt: data.registrationEndAt || null,
             isCheckInOpen: Boolean(data.isCheckInOpen),
             isCheckOutOpen: Boolean(data.isCheckOutOpen),
+            checkInStartAt: data.checkInStartAt || null,
+            checkInEndAt: data.checkInEndAt || null,
+            checkInDurationMinutes:
+              typeof data.checkInDurationMinutes === 'number'
+                ? data.checkInDurationMinutes
+                : null,
+            checkOutStartAt: data.checkOutStartAt || null,
+            checkOutEndAt: data.checkOutEndAt || null,
+            checkOutDurationMinutes:
+              typeof data.checkOutDurationMinutes === 'number'
+                ? data.checkOutDurationMinutes
+                : null,
             finalizedAt: data.finalizedAt || null,
             imagesExpireAt: data.imagesExpireAt || null,
             imagesPurgedAt: data.imagesPurgedAt || null,
@@ -696,10 +870,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             note: String(data.note || ''),
             source: data.source || 'excel_import',
             status: data.status || 'approved',
+            registeredAt: data.registeredAt || null,
             checkInPhotoPath: data.checkInPhotoPath || null,
+            checkInPhotoUrl: data.checkInPhotoUrl || null,
             checkInAt: data.checkInAt || null,
+            checkInStatus: (data.checkInStatus as MilestoneReviewStatus) || null,
             checkOutPhotoPath: data.checkOutPhotoPath || null,
+            checkOutPhotoUrl: data.checkOutPhotoUrl || null,
             checkOutAt: data.checkOutAt || null,
+            checkOutStatus: (data.checkOutStatus as MilestoneReviewStatus) || null,
+            attendanceLevel: (data.attendanceLevel as AttendanceLevel) || null,
+            earnedPoints:
+              typeof data.earnedPoints === 'number'
+                ? cleanDecimalPoints(data.earnedPoints)
+                : null,
             reviewedBy: data.reviewedBy || null,
             reviewedAt: data.reviewedAt || null,
           };
@@ -764,10 +948,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Đăng ký tài khoản mới bằng Email & Mật khẩu
-  // 1. Tạo tài khoản trên Firebase Auth bằng createUserWithEmailAndPassword
-  // 2. Lưu tạm { fullName, className } vào localStorage (theo khóa gắn với email)
-  // 3. Gọi ngay sendEmailVerification(user) và chuyển thẳng sang Màn hình Chờ xác thực email (chưa ghi vào Firestore ở bước này)
   const registerWithEmailPassword = async (params: {
     email: string;
     password: string;
@@ -797,7 +977,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error(msg);
     }
 
-    // Lưu tạm vào localStorage trước khi tạo tài khoản để onAuthStateChanged nhận diện được ngay
     savePendingRegistrationProfile(check.normalizedEmail, cleanName, cleanClass);
 
     try {
@@ -820,7 +999,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Nút "Tôi đã xác thực": Gọi await user.reload(), sau đó gọi bắt buộc await user.getIdToken(true)
   const checkEmailVerificationNow = async (): Promise<boolean> => {
     setAuthError(null);
     if (isDemoMode && unverifiedGateUser) {
@@ -851,7 +1029,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Nút "Gửi lại email xác thực"
   const resendVerificationEmail = async (): Promise<void> => {
     setAuthError(null);
     if (isDemoMode) return;
@@ -868,7 +1045,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Quên mật khẩu: Nhập email @actvn.edu.vn -> gọi sendPasswordResetEmail
   const sendPasswordResetLink = async (email: string): Promise<void> => {
     setAuthError(null);
     const check = validateAndExtractActvnEmail(email);
@@ -885,7 +1061,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Đổi mật khẩu trực tiếp trên web: EmailAuthProvider.credential + reauthenticateWithCredential + updatePassword
   const changePasswordOnWeb = async (
     currentPassword: string,
     newPassword: string
@@ -929,7 +1104,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOnboardingPending(null);
   };
 
-  // Hoàn tất hồ sơ lần đầu (khi không tìm thấy dữ liệu tạm trong localStorage do đổi thiết bị)
   const completeFirstTimeProfile = async (fullName: string, className: string) => {
     if (!onboardingPending) return;
     const cleanName = fullName.trim().replace(/\s+/g, ' ').slice(0, 120);
@@ -1070,11 +1244,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     points: number;
     description: string;
     status: EventStatus;
+    isRegistrationOpen?: boolean;
+    registrationStartAt?: Date | null;
+    registrationEndAt?: Date | null;
+    checkInStartAt?: Date | null;
+    checkInEndAt?: Date | null;
+    checkInDurationMinutes?: number | null;
+    checkOutStartAt?: Date | null;
+    checkOutEndAt?: Date | null;
+    checkOutDurationMinutes?: number | null;
   }) => {
     const cleanTitle = payload.title.trim().slice(0, 200);
     const cleanDesc = payload.description.trim().slice(0, 3000);
-    const pts = Math.max(0, Math.min(1000, Number(payload.points) || 0));
+    const pts = cleanDecimalPoints(Math.max(0, Math.min(1000, Number(payload.points) || 0)));
     const newId = `evt_${Date.now()}`;
+
+    const isRegOpen =
+      payload.isRegistrationOpen !== undefined
+        ? payload.isRegistrationOpen
+        : payload.status === 'upcoming' || payload.status === 'ongoing';
+    const regStart = payload.registrationStartAt ?? new Date();
+    const regEnd =
+      payload.registrationEndAt !== undefined
+        ? payload.registrationEndAt
+        : computeDefaultRegistrationEndAt(payload.eventDate);
+
+    const ciStart = payload.checkInStartAt || null;
+    const ciEnd = payload.checkInEndAt || null;
+    const ciDur =
+      payload.checkInDurationMinutes
+        ? Math.max(1, Math.min(1440, Math.round(Number(payload.checkInDurationMinutes))))
+        : null;
+    const coStart = payload.checkOutStartAt || null;
+    const coEnd = payload.checkOutEndAt || null;
+    const coDur =
+      payload.checkOutDurationMinutes
+        ? Math.max(1, Math.min(1440, Math.round(Number(payload.checkOutDurationMinutes))))
+        : null;
 
     if (isDemoMode) {
       const newEvt: EventDoc = {
@@ -1085,8 +1291,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         points: pts,
         description: cleanDesc,
         status: payload.status,
-        isCheckInOpen: false,
-        isCheckOutOpen: false,
+        isRegistrationOpen: isRegOpen,
+        registrationStartAt: regStart,
+        registrationEndAt: regEnd,
+        isCheckInOpen: Boolean(ciStart && (ciEnd || ciDur)),
+        isCheckOutOpen: Boolean(coStart && (coEnd || coDur)),
+        checkInStartAt: ciStart,
+        checkInEndAt: ciEnd,
+        checkInDurationMinutes: ciDur,
+        checkOutStartAt: coStart,
+        checkOutEndAt: coEnd,
+        checkOutDurationMinutes: coDur,
         finalizedAt: null,
         imagesExpireAt: null,
         imagesPurgedAt: null,
@@ -1104,8 +1319,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         points: pts,
         description: cleanDesc,
         status: payload.status,
-        isCheckInOpen: false,
-        isCheckOutOpen: false,
+        isRegistrationOpen: isRegOpen,
+        registrationStartAt: regStart ? Timestamp.fromDate(regStart) : null,
+        registrationEndAt: regEnd ? Timestamp.fromDate(regEnd) : null,
+        isCheckInOpen: Boolean(ciStart && (ciEnd || ciDur)),
+        isCheckOutOpen: Boolean(coStart && (coEnd || coDur)),
+        checkInStartAt: ciStart ? Timestamp.fromDate(ciStart) : null,
+        checkInEndAt: ciEnd ? Timestamp.fromDate(ciEnd) : null,
+        checkInDurationMinutes: ciDur,
+        checkOutStartAt: coStart ? Timestamp.fromDate(coStart) : null,
+        checkOutEndAt: coEnd ? Timestamp.fromDate(coEnd) : null,
+        checkOutDurationMinutes: coDur,
         finalizedAt: null,
         imagesExpireAt: null,
         imagesPurgedAt: null,
@@ -1125,11 +1349,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       points: number;
       description: string;
       status: EventStatus;
+      isRegistrationOpen?: boolean;
+      registrationStartAt?: Date | null;
+      registrationEndAt?: Date | null;
+      checkInStartAt?: Date | null;
+      checkInEndAt?: Date | null;
+      checkInDurationMinutes?: number | null;
+      checkOutStartAt?: Date | null;
+      checkOutEndAt?: Date | null;
+      checkOutDurationMinutes?: number | null;
     }
   ) => {
     const cleanTitle = payload.title.trim().slice(0, 200);
     const cleanDesc = payload.description.trim().slice(0, 3000);
-    const pts = Math.max(0, Math.min(1000, Number(payload.points) || 0));
+    const pts = cleanDecimalPoints(Math.max(0, Math.min(1000, Number(payload.points) || 0)));
 
     if (isDemoMode) {
       setEvents((prev) =>
@@ -1143,6 +1376,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 points: pts,
                 description: cleanDesc,
                 status: payload.status,
+                ...(payload.isRegistrationOpen !== undefined
+                  ? { isRegistrationOpen: payload.isRegistrationOpen }
+                  : {}),
+                ...(payload.registrationStartAt !== undefined
+                  ? { registrationStartAt: payload.registrationStartAt }
+                  : {}),
+                ...(payload.registrationEndAt !== undefined
+                  ? { registrationEndAt: payload.registrationEndAt }
+                  : {}),
+              }
+            : e
+        )
+      );
+      return;
+    }
+
+    try {
+      const updatePayload: Record<string, unknown> = {
+        title: cleanTitle,
+        semesterId: payload.semesterId,
+        eventDate: Timestamp.fromDate(payload.eventDate),
+        points: pts,
+        description: cleanDesc,
+        status: payload.status,
+      };
+      if (payload.isRegistrationOpen !== undefined) {
+        updatePayload.isRegistrationOpen = payload.isRegistrationOpen;
+      }
+      if (payload.registrationStartAt !== undefined) {
+        updatePayload.registrationStartAt = payload.registrationStartAt
+          ? Timestamp.fromDate(payload.registrationStartAt)
+          : null;
+      }
+      if (payload.registrationEndAt !== undefined) {
+        updatePayload.registrationEndAt = payload.registrationEndAt
+          ? Timestamp.fromDate(payload.registrationEndAt)
+          : null;
+      }
+      await updateDoc(doc(db, 'events', eventId), updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
+    }
+  };
+
+  const updateEventRegistrationSettings = async (
+    eventId: string,
+    settings: {
+      isRegistrationOpen: boolean;
+      registrationStartAt: Date | null;
+      registrationEndAt: Date | null;
+    }
+  ) => {
+    if (
+      settings.registrationStartAt &&
+      settings.registrationEndAt &&
+      settings.registrationEndAt.getTime() <= settings.registrationStartAt.getTime()
+    ) {
+      throw new Error('Thời gian đóng đăng ký phải sau thời gian mở đăng ký.');
+    }
+
+    if (isDemoMode) {
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                isRegistrationOpen: settings.isRegistrationOpen,
+                registrationStartAt: settings.registrationStartAt,
+                registrationEndAt: settings.registrationEndAt,
               }
             : e
         )
@@ -1152,12 +1454,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await updateDoc(doc(db, 'events', eventId), {
-        title: cleanTitle,
-        semesterId: payload.semesterId,
-        eventDate: Timestamp.fromDate(payload.eventDate),
-        points: pts,
-        description: cleanDesc,
-        status: payload.status,
+        isRegistrationOpen: settings.isRegistrationOpen,
+        registrationStartAt: settings.registrationStartAt
+          ? Timestamp.fromDate(settings.registrationStartAt)
+          : null,
+        registrationEndAt: settings.registrationEndAt
+          ? Timestamp.fromDate(settings.registrationEndAt)
+          : null,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
+    }
+  };
+
+  const updateEventMilestoneSettings = async (
+    eventId: string,
+    milestone: 'checkin' | 'checkout',
+    settings: {
+      isOpen: boolean;
+      startAt: Date | null;
+      endAt: Date | null;
+    }
+  ) => {
+    if (
+      settings.startAt &&
+      settings.endAt &&
+      settings.endAt.getTime() <= settings.startAt.getTime()
+    ) {
+      throw new Error('Thời gian đóng cổng phải sau thời gian mở cổng.');
+    }
+
+    const durationMins =
+      settings.startAt && settings.endAt
+        ? Math.max(
+            1,
+            Math.min(
+              1440,
+              Math.round((settings.endAt.getTime() - settings.startAt.getTime()) / 60000)
+            )
+          )
+        : null;
+
+    if (isDemoMode) {
+      setEvents((prev) =>
+        prev.map((e) => {
+          if (e.id !== eventId) return e;
+          if (milestone === 'checkin') {
+            return {
+              ...e,
+              isCheckInOpen: settings.isOpen,
+              checkInStartAt: settings.startAt,
+              checkInEndAt: settings.endAt,
+              checkInDurationMinutes: durationMins,
+            };
+          }
+          return {
+            ...e,
+            isCheckOutOpen: settings.isOpen,
+            checkOutStartAt: settings.startAt,
+            checkOutEndAt: settings.endAt,
+            checkOutDurationMinutes: durationMins,
+          };
+        })
+      );
+      return;
+    }
+
+    try {
+      if (milestone === 'checkin') {
+        await updateDoc(doc(db, 'events', eventId), {
+          isCheckInOpen: settings.isOpen,
+          checkInStartAt: settings.startAt ? Timestamp.fromDate(settings.startAt) : null,
+          checkInEndAt: settings.endAt ? Timestamp.fromDate(settings.endAt) : null,
+          checkInDurationMinutes: durationMins,
+        });
+      } else {
+        await updateDoc(doc(db, 'events', eventId), {
+          isCheckOutOpen: settings.isOpen,
+          checkOutStartAt: settings.startAt ? Timestamp.fromDate(settings.startAt) : null,
+          checkOutEndAt: settings.endAt ? Timestamp.fromDate(settings.endAt) : null,
+          checkOutDurationMinutes: durationMins,
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
+    }
+  };
+
+  const updateEventAttendanceSettings = async (
+    eventId: string,
+    settings: {
+      checkInStartAt: Date | null;
+      checkInDurationMinutes: number | null;
+      checkOutStartAt: Date | null;
+      checkOutDurationMinutes: number | null;
+    }
+  ) => {
+    const ciStart = settings.checkInStartAt || null;
+    const ciDur =
+      ciStart && settings.checkInDurationMinutes
+        ? Math.max(1, Math.min(1440, Math.round(Number(settings.checkInDurationMinutes))))
+        : null;
+    const ciEnd = ciStart && ciDur ? new Date(ciStart.getTime() + ciDur * 60000) : null;
+
+    const coStart = settings.checkOutStartAt || null;
+    const coDur =
+      coStart && settings.checkOutDurationMinutes
+        ? Math.max(1, Math.min(1440, Math.round(Number(settings.checkOutDurationMinutes))))
+        : null;
+    const coEnd = coStart && coDur ? new Date(coStart.getTime() + coDur * 60000) : null;
+
+    if (isDemoMode) {
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                isCheckInOpen: Boolean(ciStart && ciDur),
+                isCheckOutOpen: Boolean(coStart && coDur),
+                checkInStartAt: ciStart,
+                checkInEndAt: ciEnd,
+                checkInDurationMinutes: ciDur,
+                checkOutStartAt: coStart,
+                checkOutEndAt: coEnd,
+                checkOutDurationMinutes: coDur,
+              }
+            : e
+        )
+      );
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'events', eventId), {
+        isCheckInOpen: Boolean(ciStart && ciDur),
+        isCheckOutOpen: Boolean(coStart && coDur),
+        checkInStartAt: ciStart ? Timestamp.fromDate(ciStart) : null,
+        checkInEndAt: ciEnd ? Timestamp.fromDate(ciEnd) : null,
+        checkInDurationMinutes: ciDur,
+        checkOutStartAt: coStart ? Timestamp.fromDate(coStart) : null,
+        checkOutEndAt: coEnd ? Timestamp.fromDate(coEnd) : null,
+        checkOutDurationMinutes: coDur,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
@@ -1195,6 +1632,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? {
                 ...e,
                 status: 'finalized',
+                isRegistrationOpen: false,
                 isCheckInOpen: false,
                 isCheckOutOpen: false,
                 finalizedAt: now,
@@ -1209,6 +1647,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await updateDoc(doc(db, 'events', eventId), {
         status: 'finalized',
+        isRegistrationOpen: false,
         isCheckInOpen: false,
         isCheckOutOpen: false,
         finalizedAt: serverTimestamp(),
@@ -1228,6 +1667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Không tìm thấy sự kiện đã chọn để import.');
     }
     const adminCode = currentUser?.studentCode || 'ADMIN';
+    const fullPts = cleanDecimalPoints(targetEvent.points);
 
     const existingUsersByCode = new Map<string, UserDoc>();
     users.forEach((u) => existingUsersByCode.set(u.studentCode, u));
@@ -1243,6 +1683,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const row of validAttendedRows) {
         const code = normalizeStudentCode(row.studentCode);
         const partId = `${eventId}_${code}`;
+        const existingPart = updatedParticipationsMap.get(partId);
         updatedParticipationsMap.set(partId, {
           id: partId,
           eventId,
@@ -1253,10 +1694,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           note: row.note || '',
           source: 'excel_import',
           status: 'approved',
-          checkInPhotoPath: null,
-          checkInAt: null,
-          checkOutPhotoPath: null,
-          checkOutAt: null,
+          registeredAt: existingPart?.registeredAt || now,
+          checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+          checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+          checkInAt: existingPart?.checkInAt || now,
+          checkInStatus: 'approved',
+          checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+          checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+          checkOutAt: existingPart?.checkOutAt || now,
+          checkOutStatus: 'approved',
+          attendanceLevel: 'full',
+          earnedPoints: fullPts,
           reviewedBy: adminCode,
           reviewedAt: now,
         });
@@ -1309,10 +1757,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             note: (row.note || '').slice(0, 500),
             source: 'excel_import',
             status: 'approved',
+            registeredAt: serverTimestamp(),
             checkInPhotoPath: null,
-            checkInAt: null,
+            checkInPhotoUrl: null,
+            checkInAt: serverTimestamp(),
+            checkInStatus: 'approved',
             checkOutPhotoPath: null,
-            checkOutAt: null,
+            checkOutPhotoUrl: null,
+            checkOutAt: serverTimestamp(),
+            checkOutStatus: 'approved',
+            attendanceLevel: 'full',
+            earnedPoints: fullPts,
             reviewedBy: adminCode,
             reviewedAt: serverTimestamp(),
           });
@@ -1349,12 +1804,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  /**
+   * Điểm danh thủ công: Hỗ trợ chọn mức độ "Tham gia đủ" (100% điểm) hoặc "Tham gia một nửa" (50% điểm, giữ số thập phân)
+   */
   const upsertManualParticipation = async (params: {
     eventId: string;
     studentCode: string;
     fullName: string;
     className: string;
     note: string;
+    attendanceLevel?: 'full' | 'half';
   }) => {
     const targetEvent = events.find((e) => e.id === params.eventId);
     if (!targetEvent) throw new Error('Không tìm thấy sự kiện.');
@@ -1365,6 +1824,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanNote = params.note.trim().slice(0, 500);
     const partId = `${params.eventId}_${code}`;
     const adminCode = currentUser?.studentCode || 'ADMIN';
+    const level: 'full' | 'half' = params.attendanceLevel === 'half' ? 'half' : 'full';
+    const earnedPts =
+      level === 'half'
+        ? cleanDecimalPoints(targetEvent.points / 2)
+        : cleanDecimalPoints(targetEvent.points);
+
+    const existingPart = participations.find((p) => p.id === partId);
 
     if (isDemoMode) {
       const now = new Date();
@@ -1381,10 +1847,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             note: cleanNote,
             source: 'manual',
             status: 'approved',
-            checkInPhotoPath: null,
-            checkInAt: null,
-            checkOutPhotoPath: null,
-            checkOutAt: null,
+            registeredAt: existingPart?.registeredAt || now,
+            checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+            checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+            checkInAt: existingPart?.checkInAt || now,
+            checkInStatus: 'approved',
+            checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+            checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+            checkOutAt: level === 'full' ? existingPart?.checkOutAt || now : existingPart?.checkOutAt || null,
+            checkOutStatus: level === 'full' ? 'approved' : existingPart?.checkOutStatus || 'none',
+            attendanceLevel: level,
+            earnedPoints: earnedPts,
             reviewedBy: adminCode,
             reviewedAt: now,
           },
@@ -1424,10 +1897,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         note: cleanNote,
         source: 'manual',
         status: 'approved',
-        checkInPhotoPath: null,
-        checkInAt: null,
-        checkOutPhotoPath: null,
-        checkOutAt: null,
+        registeredAt: existingPart?.registeredAt || serverTimestamp(),
+        checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+        checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+        checkInAt: existingPart?.checkInAt || serverTimestamp(),
+        checkInStatus: 'approved',
+        checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+        checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+        checkOutAt:
+          level === 'full'
+            ? existingPart?.checkOutAt || serverTimestamp()
+            : existingPart?.checkOutAt || null,
+        checkOutStatus: level === 'full' ? 'approved' : existingPart?.checkOutStatus || 'none',
+        attendanceLevel: level,
+        earnedPoints: earnedPts,
         reviewedBy: adminCode,
         reviewedAt: serverTimestamp(),
       });
@@ -1465,6 +1948,481 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `participations/${partId}`);
     }
+  };
+
+  /**
+   * Sinh viên đăng ký tham gia sự kiện (PHẦN 1.1)
+   */
+  const registerForEvent = async (eventId: string) => {
+    if (!currentUser) {
+      throw new Error('Vui lòng đăng nhập để đăng ký sự kiện.');
+    }
+    const targetEvent = events.find((e) => e.id === eventId);
+    if (!targetEvent) {
+      throw new Error('Không tìm thấy sự kiện.');
+    }
+
+    const regWindow = evaluateEventRegistrationWindow(targetEvent);
+    if (!regWindow.isOpen) {
+      throw new Error(`Cổng đăng ký sự kiện hiện đã đóng (${regWindow.detail}).`);
+    }
+
+    const code = normalizeStudentCode(currentUser.studentCode);
+    const partId = `${eventId}_${code}`;
+    const existingPart = participations.find((p) => p.id === partId);
+    if (existingPart) {
+      return;
+    }
+
+    const cleanName = currentUser.fullName.trim().slice(0, 120) || code;
+    const cleanClass = currentUser.className.trim().toUpperCase().slice(0, 50) || 'ACTVN';
+    const noteText = 'Đăng ký trực tuyến trên hệ thống';
+
+    if (isDemoMode) {
+      const now = new Date();
+      setParticipations((prev) => [
+        {
+          id: partId,
+          eventId: targetEvent.id,
+          semesterId: targetEvent.semesterId,
+          studentCode: code,
+          fullName: cleanName,
+          className: cleanClass,
+          note: noteText,
+          source: 'web_checkin',
+          status: 'registered',
+          registeredAt: now,
+          checkInPhotoPath: null,
+          checkInPhotoUrl: null,
+          checkInAt: null,
+          checkInStatus: 'none',
+          checkOutPhotoPath: null,
+          checkOutPhotoUrl: null,
+          checkOutAt: null,
+          checkOutStatus: 'none',
+          attendanceLevel: 'none',
+          earnedPoints: 0,
+          reviewedBy: null,
+          reviewedAt: null,
+        },
+        ...prev.filter((p) => p.id !== partId),
+      ]);
+      return;
+    }
+
+    try {
+      await setDoc(doc(db, 'participations', partId), {
+        eventId: targetEvent.id,
+        semesterId: targetEvent.semesterId,
+        studentCode: code,
+        fullName: cleanName,
+        className: cleanClass,
+        note: noteText,
+        source: 'web_checkin',
+        status: 'registered',
+        registeredAt: serverTimestamp(),
+        checkInPhotoPath: null,
+        checkInPhotoUrl: null,
+        checkInAt: null,
+        checkInStatus: 'none',
+        checkOutPhotoPath: null,
+        checkOutPhotoUrl: null,
+        checkOutAt: null,
+        checkOutStatus: 'none',
+        attendanceLevel: 'none',
+        earnedPoints: 0,
+        reviewedBy: null,
+        reviewedAt: null,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `participations/${partId}`);
+    }
+  };
+
+  /**
+   * Sinh viên chụp ảnh trực tiếp (có Watermark & nén < 500KB) và nộp lên Firebase Storage + cập nhật Firestore (PHẦN 1.2 & 1.3)
+   */
+  const submitStudentMilestonePhoto = async (params: {
+    eventId: string;
+    milestone: 'checkin' | 'checkout';
+    blob: Blob;
+    dataUrl: string;
+  }) => {
+    if (!currentUser) {
+      throw new Error('Vui lòng đăng nhập để thực hiện điểm danh.');
+    }
+    const targetEvent = events.find((e) => e.id === params.eventId);
+    if (!targetEvent) {
+      throw new Error('Không tìm thấy sự kiện.');
+    }
+
+    const code = normalizeStudentCode(currentUser.studentCode);
+    const partId = `${params.eventId}_${code}`;
+    const existingPart = participations.find((p) => p.id === partId);
+
+    // Bắt buộc đã đăng ký mới được điểm danh
+    if (!existingPart) {
+      throw new Error('Bạn chưa đăng ký sự kiện này nên không thể điểm danh');
+    }
+
+    // Kiểm tra mốc Check-in / Check-out đang mở
+    const milestoneWindow =
+      params.milestone === 'checkin'
+        ? evaluateFlexibleWindow({
+            isToggleOpen: targetEvent.isCheckInOpen,
+            startAt: targetEvent.checkInStartAt,
+            endAt: targetEvent.checkInEndAt,
+            durationMinutes: targetEvent.checkInDurationMinutes,
+          })
+        : evaluateFlexibleWindow({
+            isToggleOpen: targetEvent.isCheckOutOpen,
+            startAt: targetEvent.checkOutStartAt,
+            endAt: targetEvent.checkOutEndAt,
+            durationMinutes: targetEvent.checkOutDurationMinutes,
+          });
+
+    if (!milestoneWindow.isOpen) {
+      throw new Error(
+        `Cổng ${params.milestone === 'checkin' ? 'Check-in' : 'Check-out'} hiện đã đóng (${milestoneWindow.detail}).`
+      );
+    }
+
+    // Đường dẫn cố định trên Firebase Storage để khi gửi lại sẽ ghi đè trực tiếp, không tạo ảnh rác
+    const fileName = params.milestone === 'checkin' ? 'checkin.jpg' : 'checkout.jpg';
+    const fixedStoragePath = `events/${params.eventId}/${code}/${fileName}`;
+
+    if (isDemoMode) {
+      const now = new Date();
+      setParticipations((prev) =>
+        prev.map((p) => {
+          if (p.id !== partId) return p;
+          if (params.milestone === 'checkin') {
+            return {
+              ...p,
+              status: 'pending_review',
+              note: 'Đã nộp ảnh Check-in trực tuyến',
+              checkInPhotoPath: fixedStoragePath,
+              checkInPhotoUrl: params.dataUrl,
+              checkInAt: now,
+              checkInStatus: 'pending_review',
+            };
+          }
+          return {
+            ...p,
+            status: 'pending_review',
+            note: 'Đã nộp ảnh Check-out trực tuyến',
+            checkOutPhotoPath: fixedStoragePath,
+            checkOutPhotoUrl: params.dataUrl,
+            checkOutAt: now,
+            checkOutStatus: 'pending_review',
+          };
+        })
+      );
+      return;
+    }
+
+    let downloadUrl = '';
+    try {
+      const storageRef = ref(storage, fixedStoragePath);
+      await uploadBytes(storageRef, params.blob, {
+        contentType: 'image/jpeg',
+      });
+      downloadUrl = await getDownloadURL(storageRef);
+    } catch (storageErr: unknown) {
+      const rawMsg =
+        storageErr instanceof Error ? storageErr.message : String(storageErr || '');
+      throw new Error(`Không thể tải ảnh lên Firebase Storage: ${rawMsg}`);
+    }
+
+    try {
+      if (params.milestone === 'checkin') {
+        await updateDoc(doc(db, 'participations', partId), {
+          status: 'pending_review',
+          note: 'Đã nộp ảnh Check-in trực tuyến',
+          checkInPhotoPath: fixedStoragePath,
+          checkInPhotoUrl: downloadUrl.slice(0, 2000),
+          checkInAt: serverTimestamp(),
+          checkInStatus: 'pending_review',
+        });
+      } else {
+        await updateDoc(doc(db, 'participations', partId), {
+          status: 'pending_review',
+          note: 'Đã nộp ảnh Check-out trực tuyến',
+          checkOutPhotoPath: fixedStoragePath,
+          checkOutPhotoUrl: downloadUrl.slice(0, 2000),
+          checkOutAt: serverTimestamp(),
+          checkOutStatus: 'pending_review',
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `participations/${partId}`);
+    }
+  };
+
+  /**
+   * Admin Duyệt hoặc Từ chối từng mốc ảnh Check-in / Check-out (PHẦN 3.4 & PHẦN 4.1)
+   * - Khi Từ chối: tự động gọi deleteObject(ref(storage, photoPath)) bọc trong try/catch,
+   *   xóa đường dẫn/URL ảnh về null, đặt trạng thái mốc đó thành 'rejected' (giữ nguyên mốc còn lại),
+   *   và tính lại attendanceLevel + earnedPoints (số thập phân).
+   */
+  const reviewStudentMilestonePhoto = async (params: {
+    eventId: string;
+    studentCode: string;
+    milestone: 'checkin' | 'checkout';
+    decision: 'approved' | 'rejected';
+  }) => {
+    const targetEvent = events.find((e) => e.id === params.eventId);
+    if (!targetEvent) throw new Error('Không tìm thấy sự kiện.');
+
+    const code = normalizeStudentCode(params.studentCode);
+    const partId = `${params.eventId}_${code}`;
+    const existingPart = participations.find((p) => p.id === partId);
+    if (!existingPart) throw new Error('Không tìm thấy bản ghi tham gia của sinh viên.');
+
+    const adminCode = currentUser?.studentCode || 'ADMIN';
+
+    // Xác định trạng thái hiện tại của từng mốc
+    const currentCiStatus: MilestoneReviewStatus =
+      existingPart.checkInStatus ||
+      (existingPart.checkInAt ? 'pending_review' : 'none');
+    const currentCoStatus: MilestoneReviewStatus =
+      existingPart.checkOutStatus ||
+      (existingPart.checkOutAt ? 'pending_review' : 'none');
+
+    const nextCiStatus: MilestoneReviewStatus =
+      params.milestone === 'checkin' ? params.decision : currentCiStatus;
+    const nextCoStatus: MilestoneReviewStatus =
+      params.milestone === 'checkout' ? params.decision : currentCoStatus;
+
+    // Nếu Từ chối -> xóa ngay file ảnh khỏi Firebase Storage
+    if (params.decision === 'rejected' && !isDemoMode) {
+      const pathToDelete =
+        params.milestone === 'checkin'
+          ? existingPart.checkInPhotoPath || `events/${params.eventId}/${code}/checkin.jpg`
+          : existingPart.checkOutPhotoPath || `events/${params.eventId}/${code}/checkout.jpg`;
+      if (pathToDelete) {
+        try {
+          await deleteObject(ref(storage, pathToDelete));
+        } catch {
+          // Bỏ qua nếu ảnh đã bị xóa trước đó
+        }
+      }
+    }
+
+    const evaluation = computeAttendanceAndPoints(
+      nextCiStatus,
+      nextCoStatus,
+      targetEvent.points
+    );
+
+    const nextCiPath =
+      params.milestone === 'checkin' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkInPhotoPath;
+    const nextCiUrl =
+      params.milestone === 'checkin' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkInPhotoUrl || null;
+    const nextCoPath =
+      params.milestone === 'checkout' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkOutPhotoPath;
+    const nextCoUrl =
+      params.milestone === 'checkout' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkOutPhotoUrl || null;
+
+    if (isDemoMode) {
+      const now = new Date();
+      setParticipations((prev) =>
+        prev.map((p) =>
+          p.id === partId
+            ? {
+                ...p,
+                status: evaluation.overallStatus,
+                checkInPhotoPath: nextCiPath,
+                checkInPhotoUrl: nextCiUrl,
+                checkInStatus: nextCiStatus,
+                checkOutPhotoPath: nextCoPath,
+                checkOutPhotoUrl: nextCoUrl,
+                checkOutStatus: nextCoStatus,
+                attendanceLevel: evaluation.attendanceLevel,
+                earnedPoints: evaluation.earnedPoints,
+                reviewedBy: adminCode,
+                reviewedAt: now,
+              }
+            : p
+        )
+      );
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'participations', partId), {
+        status: evaluation.overallStatus,
+        checkInPhotoPath: nextCiPath,
+        checkInPhotoUrl: nextCiUrl,
+        checkInStatus: nextCiStatus,
+        checkOutPhotoPath: nextCoPath,
+        checkOutPhotoUrl: nextCoUrl,
+        checkOutStatus: nextCoStatus,
+        attendanceLevel: evaluation.attendanceLevel,
+        earnedPoints: evaluation.earnedPoints,
+        reviewedBy: adminCode,
+        reviewedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `participations/${partId}`);
+    }
+  };
+
+  /**
+   * Duyệt hàng loạt tất cả các ảnh đang chờ duyệt ('pending_review') của sự kiện
+   */
+  const batchApproveEventPendingPhotos = async (
+    eventId: string
+  ): Promise<{ approvedCount: number }> => {
+    const targetEvent = events.find((e) => e.id === eventId);
+    if (!targetEvent) throw new Error('Không tìm thấy sự kiện.');
+
+    const adminCode = currentUser?.studentCode || 'ADMIN';
+    const pendingParts = participations.filter((p) => {
+      if (p.eventId !== eventId) return false;
+      const ciPending =
+        p.checkInStatus === 'pending_review' ||
+        (!p.checkInStatus && Boolean(p.checkInAt) && p.status === 'pending_review');
+      const coPending =
+        p.checkOutStatus === 'pending_review' ||
+        (!p.checkOutStatus && Boolean(p.checkOutAt) && p.status === 'pending_review');
+      return ciPending || coPending || p.status === 'pending_review';
+    });
+
+    if (pendingParts.length === 0) {
+      return { approvedCount: 0 };
+    }
+
+    if (isDemoMode) {
+      const now = new Date();
+      const pendingIds = new Set(pendingParts.map((p) => p.id));
+      setParticipations((prev) =>
+        prev.map((p) => {
+          if (!pendingIds.has(p.id)) return p;
+          const curCi: MilestoneReviewStatus =
+            p.checkInStatus || (p.checkInAt ? 'pending_review' : 'none');
+          const curCo: MilestoneReviewStatus =
+            p.checkOutStatus || (p.checkOutAt ? 'pending_review' : 'none');
+
+          const nextCi: MilestoneReviewStatus =
+            curCi === 'pending_review' ? 'approved' : curCi;
+          const nextCo: MilestoneReviewStatus =
+            curCo === 'pending_review' ? 'approved' : curCo;
+
+          // Nếu cả 2 mốc đều 'none' nhưng bản ghi đang 'pending_review', duyệt cả 2 mốc (full)
+          const effectiveCi: MilestoneReviewStatus =
+            nextCi === 'none' && nextCo === 'none' ? 'approved' : nextCi;
+          const effectiveCo: MilestoneReviewStatus =
+            nextCi === 'none' && nextCo === 'none' ? 'approved' : nextCo;
+
+          const evalRes = computeAttendanceAndPoints(
+            effectiveCi,
+            effectiveCo,
+            targetEvent.points
+          );
+
+          return {
+            ...p,
+            status: evalRes.overallStatus,
+            checkInStatus: effectiveCi,
+            checkOutStatus: effectiveCo,
+            attendanceLevel: evalRes.attendanceLevel,
+            earnedPoints: evalRes.earnedPoints,
+            reviewedBy: adminCode,
+            reviewedAt: now,
+          };
+        })
+      );
+      return { approvedCount: pendingParts.length };
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const p of pendingParts) {
+        const curCi: MilestoneReviewStatus =
+          p.checkInStatus || (p.checkInAt ? 'pending_review' : 'none');
+        const curCo: MilestoneReviewStatus =
+          p.checkOutStatus || (p.checkOutAt ? 'pending_review' : 'none');
+
+        const nextCi: MilestoneReviewStatus =
+          curCi === 'pending_review' ? 'approved' : curCi;
+        const nextCo: MilestoneReviewStatus =
+          curCo === 'pending_review' ? 'approved' : curCo;
+
+        const effectiveCi: MilestoneReviewStatus =
+          nextCi === 'none' && nextCo === 'none' ? 'approved' : nextCi;
+        const effectiveCo: MilestoneReviewStatus =
+          nextCi === 'none' && nextCo === 'none' ? 'approved' : nextCo;
+
+        const evalRes = computeAttendanceAndPoints(
+          effectiveCi,
+          effectiveCo,
+          targetEvent.points
+        );
+
+        batch.update(doc(db, 'participations', p.id), {
+          status: evalRes.overallStatus,
+          checkInStatus: effectiveCi,
+          checkOutStatus: effectiveCo,
+          attendanceLevel: evalRes.attendanceLevel,
+          earnedPoints: evalRes.earnedPoints,
+          reviewedBy: adminCode,
+          reviewedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      return { approvedCount: pendingParts.length };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'participations');
+    }
+  };
+
+  const performStudentCheckIn = async (eventId: string) => {
+    const code = normalizeStudentCode(currentUser?.studentCode || '');
+    const fullName = currentUser?.fullName || code;
+    const dataUrl = makeDemoWatermarkSvgDataUrl(
+      fullName,
+      code,
+      new Date().toLocaleString('vi-VN'),
+      'CHECK-IN',
+      '#1e293b'
+    );
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    await submitStudentMilestonePhoto({
+      eventId,
+      milestone: 'checkin',
+      blob,
+      dataUrl,
+    });
+  };
+
+  const performStudentCheckOut = async (eventId: string) => {
+    const code = normalizeStudentCode(currentUser?.studentCode || '');
+    const fullName = currentUser?.fullName || code;
+    const dataUrl = makeDemoWatermarkSvgDataUrl(
+      fullName,
+      code,
+      new Date().toLocaleString('vi-VN'),
+      'CHECK-OUT',
+      '#334155'
+    );
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    await submitStudentMilestonePhoto({
+      eventId,
+      milestone: 'checkout',
+      blob,
+      dataUrl,
+    });
   };
 
   const toggleUserAdminRole = async (targetStudentCode: string, nextRole: UserRole) => {
@@ -1534,11 +2492,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrentSemester,
         createEvent,
         updateEvent,
+        updateEventAttendanceSettings,
+        updateEventRegistrationSettings,
+        updateEventMilestoneSettings,
         deleteEvent,
         finalizeEvent,
         importExcelParticipations,
         upsertManualParticipation,
         removeParticipation,
+        registerForEvent,
+        submitStudentMilestonePhoto,
+        reviewStudentMilestonePhoto,
+        batchApproveEventPendingPhotos,
+        performStudentCheckIn,
+        performStudentCheckOut,
         toggleUserAdminRole,
       }}
     >

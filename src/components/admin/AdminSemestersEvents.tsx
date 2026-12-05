@@ -3,22 +3,25 @@ import {
   AlertTriangle,
   CalendarPlus,
   CheckCircle2,
+  ClipboardList,
   Edit3,
-  FileSpreadsheet,
   Lock,
   Plus,
   Trash2,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { EventDoc, EventStatus } from '../../types/models';
-import { computeImagesExpireAt, formatDateVN, toDateObject } from '../../utils/logic';
-
-interface Props {
-  onOpenManualParticipation: (eventId: string) => void;
-  onOpenExcelImport: (eventId: string) => void;
-}
+import {
+  cleanDecimalPoints,
+  computeDefaultRegistrationEndAt,
+  computeImagesExpireAt,
+  formatDateVN,
+  formatPoints,
+  toDateObject,
+  toDatetimeLocalInputString,
+} from '../../utils/logic';
+import { AdminEventRosterPage } from './AdminEventRosterPage';
 
 const STATUS_NAMES: Record<EventStatus, { label: string; tone: string }> = {
   upcoming: { label: 'Sắp diễn ra', tone: 'text-blue-700 font-semibold' },
@@ -27,10 +30,7 @@ const STATUS_NAMES: Record<EventStatus, { label: string; tone: string }> = {
   finalized: { label: 'Đã chốt danh sách', tone: 'text-slate-600 font-semibold' },
 };
 
-export const AdminSemestersEvents: React.FC<Props> = ({
-  onOpenManualParticipation,
-  onOpenExcelImport,
-}) => {
+export const AdminSemestersEvents: React.FC = () => {
   const {
     semesters,
     selectedSemesterId,
@@ -45,6 +45,9 @@ export const AdminSemestersEvents: React.FC<Props> = ({
     finalizeEvent,
   } = useApp();
 
+  // State mở trang toàn màn hình "Quản lý danh sách" cho sự kiện đang chọn
+  const [rosterEventId, setRosterEventId] = useState<string | null>(null);
+
   // State tạo học kỳ mới
   const [showSemesterModal, setShowSemesterModal] = useState(false);
   const [newSemesterName, setNewSemesterName] = useState('');
@@ -57,9 +60,12 @@ export const AdminSemestersEvents: React.FC<Props> = ({
   const [eventTitle, setEventTitle] = useState('');
   const [eventSemesterId, setEventSemesterId] = useState('');
   const [eventDateStr, setEventDateStr] = useState('');
-  const [eventPoints, setEventPoints] = useState<number>(10);
+  const [eventPoints, setEventPoints] = useState<string>('5');
   const [eventStatus, setEventStatus] = useState<EventStatus>('upcoming');
   const [eventDescription, setEventDescription] = useState('');
+  const [isRegistrationOpen, setIsRegistrationOpen] = useState<boolean>(true);
+  const [regStartStr, setRegStartStr] = useState<string>('');
+  const [regEndStr, setRegEndStr] = useState<string>('');
   const [eventError, setEventError] = useState<string | null>(null);
   const [confirmPointsChangeNeeded, setConfirmPointsChangeNeeded] = useState(false);
 
@@ -74,7 +80,11 @@ export const AdminSemestersEvents: React.FC<Props> = ({
   const approvedCountByEventId = useMemo(() => {
     const map: Record<string, number> = {};
     participations.forEach((p) => {
-      if (p.status === 'approved') {
+      if (
+        p.status === 'approved' ||
+        p.attendanceLevel === 'full' ||
+        p.attendanceLevel === 'half'
+      ) {
         map[p.eventId] = (map[p.eventId] || 0) + 1;
       }
     });
@@ -99,15 +109,31 @@ export const AdminSemestersEvents: React.FC<Props> = ({
       });
   }, [events, selectedSemesterId]);
 
+  // Nếu đang mở trang toàn màn hình "Quản lý danh sách", hiển thị trực tiếp trang đó
+  if (rosterEventId) {
+    return (
+      <AdminEventRosterPage
+        eventId={rosterEventId}
+        onBack={() => setRosterEventId(null)}
+      />
+    );
+  }
+
   const openCreateEventModal = () => {
     setEditingEvent(null);
     setEventTitle('');
     setEventSemesterId(selectedSemesterId || semesters[0]?.id || '');
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    setEventDateStr(tomorrow.toISOString().slice(0, 16));
-    setEventPoints(10);
+    tomorrow.setHours(8, 0, 0, 0);
+    setEventDateStr(toDatetimeLocalInputString(tomorrow));
+    setEventPoints('5');
     setEventStatus('upcoming');
     setEventDescription('');
+    setIsRegistrationOpen(true);
+    setRegStartStr(toDatetimeLocalInputString(new Date()));
+    setRegEndStr(
+      toDatetimeLocalInputString(computeDefaultRegistrationEndAt(tomorrow))
+    );
     setEventError(null);
     setConfirmPointsChangeNeeded(false);
     setShowEventModal(true);
@@ -118,13 +144,19 @@ export const AdminSemestersEvents: React.FC<Props> = ({
     setEventTitle(evt.title);
     setEventSemesterId(evt.semesterId);
     const d = toDateObject(evt.eventDate) || new Date();
-    const localIso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
-    setEventDateStr(localIso);
-    setEventPoints(evt.points);
+    setEventDateStr(toDatetimeLocalInputString(d));
+    setEventPoints(String(evt.points));
     setEventStatus(evt.status);
     setEventDescription(evt.description);
+    setIsRegistrationOpen(
+      evt.isRegistrationOpen !== undefined ? evt.isRegistrationOpen : true
+    );
+    setRegStartStr(toDatetimeLocalInputString(evt.registrationStartAt));
+    setRegEndStr(
+      toDatetimeLocalInputString(
+        evt.registrationEndAt || computeDefaultRegistrationEndAt(d)
+      )
+    );
     setEventError(null);
     setConfirmPointsChangeNeeded(false);
     setShowEventModal(true);
@@ -165,10 +197,19 @@ export const AdminSemestersEvents: React.FC<Props> = ({
       return;
     }
 
+    const numericPts = cleanDecimalPoints(eventPoints);
+    if (numericPts < 0 || numericPts > 1000) {
+      setEventError('Điểm rèn luyện phải nằm trong khoảng từ 0 đến 1000.');
+      return;
+    }
+
+    const parsedRegStart = regStartStr.trim() ? new Date(regStartStr) : null;
+    const parsedRegEnd = regEndStr.trim() ? new Date(regEndStr) : null;
+
     // Nếu sửa điểm của sự kiện đã có dữ liệu tham gia, bắt buộc yêu cầu xác nhận
     if (
       editingEvent &&
-      Number(eventPoints) !== editingEvent.points &&
+      numericPts !== cleanDecimalPoints(editingEvent.points) &&
       (totalRecordCountByEventId[editingEvent.id] || 0) > 0 &&
       !confirmPointsChangeNeeded
     ) {
@@ -182,9 +223,12 @@ export const AdminSemestersEvents: React.FC<Props> = ({
           title: eventTitle,
           semesterId: eventSemesterId,
           eventDate: parsedDate,
-          points: Number(eventPoints),
+          points: numericPts,
           description: eventDescription,
           status: eventStatus,
+          isRegistrationOpen,
+          registrationStartAt: parsedRegStart,
+          registrationEndAt: parsedRegEnd,
         });
         setFeedbackBanner(`Đã cập nhật sự kiện "${eventTitle.trim()}".`);
       } else {
@@ -192,11 +236,16 @@ export const AdminSemestersEvents: React.FC<Props> = ({
           title: eventTitle,
           semesterId: eventSemesterId,
           eventDate: parsedDate,
-          points: Number(eventPoints),
+          points: numericPts,
           description: eventDescription,
           status: eventStatus,
+          isRegistrationOpen,
+          registrationStartAt: parsedRegStart,
+          registrationEndAt: parsedRegEnd,
         });
-        setFeedbackBanner(`Đã thêm sự kiện "${eventTitle.trim()}" (+${eventPoints} điểm).`);
+        setFeedbackBanner(
+          `Đã thêm sự kiện "${eventTitle.trim()}" (+${formatPoints(numericPts)} điểm).`
+        );
       }
       setShowEventModal(false);
       setConfirmPointsChangeNeeded(false);
@@ -307,7 +356,7 @@ export const AdminSemestersEvents: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bảng danh sách sự kiện theo học kỳ */}
+      {/* Bảng danh sách sự kiện theo học kỳ (PHẦN 2.2: cột Thao tác quản trị chỉ còn đúng 4 nút gọn gàng) */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
@@ -350,6 +399,7 @@ export const AdminSemestersEvents: React.FC<Props> = ({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredEvents.map((evt) => {
                   const approvedCount = approvedCountByEventId[evt.id] || 0;
+                  const totalCount = totalRecordCountByEventId[evt.id] || 0;
                   const statusMeta = STATUS_NAMES[evt.status];
 
                   return (
@@ -369,60 +419,59 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                         {formatDateVN(evt.eventDate, true)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
-                        +{evt.points} điểm
+                        +{formatPoints(evt.points)} điểm
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
                         <span className={statusMeta.tone}>{statusMeta.label}</span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {approvedCount} SV
+                        {approvedCount} / {totalCount} SV
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          {/* Nút 1: Quản lý danh sách (gộp Quản lý điểm danh & Danh sách đăng kí, mở trang toàn màn hình) */}
                           <button
                             type="button"
-                            onClick={() => onOpenManualParticipation(evt.id)}
-                            title="Cập nhật tham gia thủ công"
-                            className="h-8 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            onClick={() => setRosterEventId(evt.id)}
+                            title="Mở trang toàn màn hình Quản lý danh sách đăng kí & Check in/out"
+                            className="h-8 px-3 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
-                            <UserCheck className="w-3.5 h-3.5" />
-                            <span>Điểm danh lẻ</span>
+                            <ClipboardList className="w-3.5 h-3.5" />
+                            <span>Quản lý danh sách</span>
                           </button>
 
+                          {/* Nút 2: Chốt danh sách */}
                           <button
                             type="button"
-                            onClick={() => onOpenExcelImport(evt.id)}
-                            title="Import Excel cho sự kiện này"
-                            className="h-8 px-2.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            disabled={evt.status === 'finalized'}
+                            onClick={() => setEventToFinalize(evt)}
+                            className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
+                              evt.status === 'finalized'
+                                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                : 'text-white bg-red-600 hover:bg-red-700 cursor-pointer'
+                            }`}
                           >
-                            <FileSpreadsheet className="w-3.5 h-3.5" />
-                            <span>Import Excel</span>
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Chốt danh sách</span>
                           </button>
 
-                          {evt.status !== 'finalized' && (
-                            <button
-                              type="button"
-                              onClick={() => setEventToFinalize(evt)}
-                              className="h-8 px-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Chốt danh sách</span>
-                            </button>
-                          )}
-
+                          {/* Nút 3: Icon Sửa */}
                           <button
                             type="button"
                             onClick={() => openEditEventModal(evt)}
                             aria-label={`Sửa sự kiện ${evt.title}`}
+                            title="Chỉnh sửa sự kiện"
                             className="h-8 w-8 text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
 
+                          {/* Nút 4: Icon Xóa */}
                           <button
                             type="button"
                             onClick={() => setEventToDelete(evt)}
                             aria-label={`Xóa sự kiện ${evt.title}`}
+                            title="Xóa sự kiện"
                             className="h-8 w-8 text-red-600 bg-red-50 hover:text-red-800 hover:bg-red-100 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -561,8 +610,8 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                     {totalRecordCountByEventId[editingEvent.id] || 0}
                   </strong>{' '}
                   bản ghi sinh viên tham gia. Việc đổi điểm từ{' '}
-                  <strong className="font-mono">+{editingEvent.points}</strong> sang{' '}
-                  <strong className="font-mono">+{eventPoints}</strong> sẽ thay đổi tổng điểm rèn luyện học kỳ của các sinh viên này. Bấm "Xác nhận lưu thay đổi" lần nữa để tiếp tục.
+                  <strong className="font-mono">+{formatPoints(editingEvent.points)}</strong> sang{' '}
+                  <strong className="font-mono">+{formatPoints(eventPoints)}</strong> sẽ thay đổi tổng điểm rèn luyện học kỳ của các sinh viên này. Bấm "Xác nhận lưu thay đổi điểm" lần nữa để tiếp tục.
                 </p>
               </div>
             )}
@@ -621,7 +670,18 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                     type="datetime-local"
                     required
                     value={eventDateStr}
-                    onChange={(e) => setEventDateStr(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEventDateStr(val);
+                      if (!editingEvent && val) {
+                        const d = new Date(val);
+                        if (!Number.isNaN(d.getTime())) {
+                          setRegEndStr(
+                            toDatetimeLocalInputString(computeDefaultRegistrationEndAt(d))
+                          );
+                        }
+                      }
+                    }}
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
                   />
                 </div>
@@ -633,17 +693,18 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                     htmlFor="event-points-input"
                     className="block text-xs font-semibold text-slate-700 mb-1.5"
                   >
-                    Điểm rèn luyện (+X điểm) <span className="text-red-600">*</span>
+                    Điểm rèn luyện (hỗ trợ số thập phân) <span className="text-red-600">*</span>
                   </label>
                   <input
                     id="event-points-input"
                     type="number"
+                    step="any"
                     min={0}
                     max={1000}
                     required
                     value={eventPoints}
                     onChange={(e) => {
-                      setEventPoints(Number(e.target.value));
+                      setEventPoints(e.target.value);
                       setConfirmPointsChangeNeeded(false);
                     }}
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
@@ -668,6 +729,57 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                     <option value="reviewing">Đang đối soát (reviewing)</option>
                     <option value="finalized">Đã chốt danh sách (finalized)</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Khung cài đặt nhanh Thời gian đăng ký (mặc định đóng 22:00 hôm trước ngày sự kiện) */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Cài đặt cổng đăng ký tham gia
+                  </span>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isRegistrationOpen}
+                      onChange={(e) => setIsRegistrationOpen(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                    />
+                    <span>Mở đăng ký</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="modal-reg-start"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                    >
+                      Thời gian mở đăng ký
+                    </label>
+                    <input
+                      id="modal-reg-start"
+                      type="datetime-local"
+                      value={regStartStr}
+                      onChange={(e) => setRegStartStr(e.target.value)}
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="modal-reg-end"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                    >
+                      Hạn đóng đăng ký (gợi ý 22:00 hôm trước)
+                    </label>
+                    <input
+                      id="modal-reg-end"
+                      type="datetime-local"
+                      value={regEndStr}
+                      onChange={(e) => setRegEndStr(e.target.value)}
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -780,9 +892,10 @@ export const AdminSemestersEvents: React.FC<Props> = ({
                 </strong>
               </div>
               <div>
-                • Điểm cộng mỗi sinh viên:{' '}
+                • Điểm chuẩn sự kiện:{' '}
                 <strong className="font-mono text-emerald-700">
-                  +{eventToFinalize.points} điểm
+                  +{formatPoints(eventToFinalize.points)} điểm (Tham gia một nửa: +
+                  {formatPoints(cleanDecimalPoints(eventToFinalize.points / 2))} điểm)
                 </strong>
               </div>
               <div>

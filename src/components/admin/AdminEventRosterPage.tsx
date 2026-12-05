@@ -1,0 +1,2002 @@
+import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  Plus,
+  QrCode,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  UserCheck,
+  X,
+  XCircle,
+  ZoomIn,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import {
+  EventDoc,
+  ExcelParsedRow,
+  ExcelParseResult,
+  MilestoneReviewStatus,
+  ParticipationDoc,
+} from '../../types/models';
+import {
+  buildExportParticipationExcelRows,
+  cleanDecimalPoints,
+  computeDefaultRegistrationEndAt,
+  evaluateEventRegistrationWindow,
+  evaluateFlexibleWindow,
+  formatDateVN,
+  formatPoints,
+  getParticipationResultSummary,
+  isValidStudentCodeFormat,
+  normalizeStudentCode,
+  parseAttendanceSheetRows,
+  toDateObject,
+  toDatetimeLocalInputString,
+} from '../../utils/logic';
+
+interface Props {
+  eventId: string;
+  onBack: () => void;
+}
+
+type RosterMainTab = 'registrations' | 'checkinout';
+type CheckInOutFilterPill = 'all' | 'full' | 'half' | 'none' | 'pending';
+
+interface LightboxPhotoItem {
+  studentCode: string;
+  fullName: string;
+  className: string;
+  milestone: 'checkin' | 'checkout';
+  photoUrl: string;
+  capturedAt: unknown;
+  milestoneStatus: MilestoneReviewStatus;
+}
+
+const SAMPLE_SHEET_AOA: unknown[][] = [
+  ['DANH SÁCH SINH VIÊN THAM GIA SỰ KIỆN RÈN LUYỆN HỌC VIỆN KỸ THUẬT MẬT MÃ'],
+  ['Đơn vị tổ chức: Đoàn Thanh niên & Phòng Công tác Sinh viên - ACTVN'],
+  [],
+  ['STT', 'Mã sinh viên', 'Họ và tên', 'Lớp', 'Có mặt', 'Ghi chú'],
+  [1, 'ct110159', 'Trần Hoàng Bảo', 'CT7A', 'X', 'Tham gia đầy đủ'],
+  [2, 'AT190204', 'Lê Thu Hà', 'AT19B', 'x', 'Đặt câu hỏi thảo luận'],
+  [3, 'AT190315', 'Phạm Quốc Khánh', 'AT19B', 'X', 'Báo cáo viên sinh viên'],
+  [4, 'DT060118', 'Vũ Ngọc Ánh', 'DT6A', '', 'Vắng có phép'],
+  [5, 'CT110501', 'Hoàng Đức Minh', 'CT7B', 'X', 'Sinh viên mới từ Excel'],
+];
+
+export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
+  const {
+    events,
+    semesters,
+    users,
+    participations,
+    updateEventRegistrationSettings,
+    updateEventMilestoneSettings,
+    reviewStudentMilestonePhoto,
+    batchApproveEventPendingPhotos,
+    upsertManualParticipation,
+    removeParticipation,
+    importExcelParticipations,
+  } = useApp();
+
+  const currentEvent = useMemo(
+    () => events.find((e) => e.id === eventId) || null,
+    [events, eventId]
+  );
+
+  const semesterName = useMemo(() => {
+    if (!currentEvent) return '';
+    return semesters.find((s) => s.id === currentEvent.semesterId)?.name || '';
+  }, [currentEvent, semesters]);
+
+  const [activeTab, setActiveTab] = useState<RosterMainTab>('registrations');
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // --- STATE TAB 1: CÀI ĐẶT ĐĂNG KÝ & TÌM KIẾM ---
+  const [isRegOpenToggle, setIsRegOpenToggle] = useState<boolean>(() =>
+    currentEvent?.isRegistrationOpen !== undefined
+      ? Boolean(currentEvent.isRegistrationOpen)
+      : true
+  );
+  const [regStartStr, setRegStartStr] = useState<string>(() =>
+    toDatetimeLocalInputString(currentEvent?.registrationStartAt || new Date())
+  );
+  const [regEndStr, setRegEndStr] = useState<string>(() =>
+    toDatetimeLocalInputString(
+      currentEvent?.registrationEndAt ||
+        (currentEvent ? computeDefaultRegistrationEndAt(currentEvent.eventDate) : new Date())
+    )
+  );
+  const [regSearch, setRegSearch] = useState<string>('');
+  const [savingRegSettings, setSavingRegSettings] = useState<boolean>(false);
+
+  // --- STATE TAB 2: CÀI ĐẶT CHECK-IN / CHECK-OUT & BẢNG TỔNG HỢP ---
+  const [isCiOpenToggle, setIsCiOpenToggle] = useState<boolean>(() =>
+    Boolean(currentEvent?.isCheckInOpen)
+  );
+  const [ciStartStr, setCiStartStr] = useState<string>(() =>
+    toDatetimeLocalInputString(currentEvent?.checkInStartAt)
+  );
+  const [ciEndStr, setCiEndStr] = useState<string>(() => {
+    if (currentEvent?.checkInEndAt) {
+      return toDatetimeLocalInputString(currentEvent.checkInEndAt);
+    }
+    const start = toDateObject(currentEvent?.checkInStartAt);
+    if (start && currentEvent?.checkInDurationMinutes) {
+      return toDatetimeLocalInputString(
+        new Date(start.getTime() + currentEvent.checkInDurationMinutes * 60000)
+      );
+    }
+    return '';
+  });
+  const [savingCiSettings, setSavingCiSettings] = useState<boolean>(false);
+
+  const [isCoOpenToggle, setIsCoOpenToggle] = useState<boolean>(() =>
+    Boolean(currentEvent?.isCheckOutOpen)
+  );
+  const [coStartStr, setCoStartStr] = useState<string>(() =>
+    toDatetimeLocalInputString(currentEvent?.checkOutStartAt)
+  );
+  const [coEndStr, setCoEndStr] = useState<string>(() => {
+    if (currentEvent?.checkOutEndAt) {
+      return toDatetimeLocalInputString(currentEvent.checkOutEndAt);
+    }
+    const start = toDateObject(currentEvent?.checkOutStartAt);
+    if (start && currentEvent?.checkOutDurationMinutes) {
+      return toDatetimeLocalInputString(
+        new Date(start.getTime() + currentEvent.checkOutDurationMinutes * 60000)
+      );
+    }
+    return '';
+  });
+  const [savingCoSettings, setSavingCoSettings] = useState<boolean>(false);
+
+  const [cioSearch, setCioSearch] = useState<string>('');
+  const [cioFilter, setCioFilter] = useState<CheckInOutFilterPill>('all');
+  const [batchApproving, setBatchApproving] = useState<boolean>(false);
+  const [reviewingKey, setReviewingKey] = useState<string | null>(null);
+
+  // --- STATE LIGHTBOX XEM ẢNH PHÓNG TO ---
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  // --- STATE MODAL ĐIỂM DANH THỦ CÔNG ---
+  const [showManualModal, setShowManualModal] = useState<boolean>(false);
+  const [manualCode, setManualCode] = useState<string>('');
+  const [manualName, setManualName] = useState<string>('');
+  const [manualClass, setManualClass] = useState<string>('');
+  const [manualLevel, setManualLevel] = useState<'full' | 'half'>('full');
+  const [manualNote, setManualNote] = useState<string>('');
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [manualSaving, setManualSaving] = useState<boolean>(false);
+
+  // --- STATE MODAL IMPORT EXCEL ---
+  const [showExcelModal, setShowExcelModal] = useState<boolean>(false);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [parseResult, setParseResult] = useState<ExcelParseResult | null>(null);
+  const [previewRows, setPreviewRows] = useState<ExcelParsedRow[]>([]);
+  const [excelSaving, setExcelSaving] = useState<boolean>(false);
+  const [excelError, setExcelError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Danh sách bản ghi của sự kiện hiện tại
+  const eventParticipations = useMemo(() => {
+    return participations
+      .filter((p) => p.eventId === eventId)
+      .sort((a, b) => a.studentCode.localeCompare(b.studentCode));
+  }, [participations, eventId]);
+
+  // Lọc tìm kiếm cho Tab 1 (Danh sách đăng kí)
+  const filteredRegistrationRows = useMemo(() => {
+    const q = regSearch.trim().toLowerCase();
+    return eventParticipations.filter((p) => {
+      if (!q) return true;
+      return (
+        p.studentCode.toLowerCase().includes(q) ||
+        p.fullName.toLowerCase().includes(q) ||
+        p.className.toLowerCase().includes(q)
+      );
+    });
+  }, [eventParticipations, regSearch]);
+
+  // Tính toán trạng thái chi tiết cho từng dòng ở Tab 2 (Check in/out)
+  const enrichedCheckInOutRows = useMemo(() => {
+    const basePoints = currentEvent ? cleanDecimalPoints(currentEvent.points) : 0;
+    return eventParticipations.map((p) => {
+      const ciStatus: MilestoneReviewStatus =
+        p.checkInStatus ||
+        (p.checkInPhotoUrl || p.checkInPhotoPath || p.checkInAt
+          ? p.status === 'approved'
+            ? 'approved'
+            : p.status === 'rejected'
+            ? 'rejected'
+            : 'pending_review'
+          : 'none');
+
+      const coStatus: MilestoneReviewStatus =
+        p.checkOutStatus ||
+        (p.checkOutPhotoUrl || p.checkOutPhotoPath || p.checkOutAt
+          ? p.status === 'approved'
+            ? 'approved'
+            : p.status === 'rejected'
+            ? 'rejected'
+            : 'pending_review'
+          : 'none');
+
+      const summary = getParticipationResultSummary(p, basePoints);
+      const hasPending =
+        ciStatus === 'pending_review' ||
+        coStatus === 'pending_review' ||
+        p.status === 'pending_review';
+      const hasCheckedInOrOut =
+        ciStatus !== 'none' ||
+        coStatus !== 'none' ||
+        Boolean(p.checkInAt) ||
+        Boolean(p.checkOutAt) ||
+        summary.attendanceLevel !== 'none';
+
+      return {
+        participation: p,
+        ciStatus,
+        coStatus,
+        summary,
+        hasPending,
+        hasCheckedInOrOut,
+      };
+    });
+  }, [eventParticipations, currentEvent]);
+
+  // Số lượng cho các nút lọc (Filter pills) ở Tab 2
+  const filterCounts = useMemo(() => {
+    let full = 0;
+    let half = 0;
+    let none = 0;
+    let pending = 0;
+
+    enrichedCheckInOutRows.forEach((item) => {
+      if (item.summary.attendanceLevel === 'full') full++;
+      else if (item.summary.attendanceLevel === 'half') half++;
+      else none++;
+
+      if (item.hasPending) pending++;
+    });
+
+    return {
+      all: enrichedCheckInOutRows.length,
+      full,
+      half,
+      none,
+      pending,
+    };
+  }, [enrichedCheckInOutRows]);
+
+  const filteredCheckInOutRows = useMemo(() => {
+    const q = cioSearch.trim().toLowerCase();
+    return enrichedCheckInOutRows.filter((item) => {
+      if (cioFilter === 'full' && item.summary.attendanceLevel !== 'full') return false;
+      if (cioFilter === 'half' && item.summary.attendanceLevel !== 'half') return false;
+      if (cioFilter === 'none' && item.summary.attendanceLevel !== 'none') return false;
+      if (cioFilter === 'pending' && !item.hasPending) return false;
+
+      if (!q) return true;
+      const p = item.participation;
+      return (
+        p.studentCode.toLowerCase().includes(q) ||
+        p.fullName.toLowerCase().includes(q) ||
+        p.className.toLowerCase().includes(q)
+      );
+    });
+  }, [enrichedCheckInOutRows, cioFilter, cioSearch]);
+
+  // Danh sách toàn bộ các ảnh hiện có trong bảng để điều hướng Trước/Sau trong Lightbox
+  const lightboxItems = useMemo(() => {
+    const list: LightboxPhotoItem[] = [];
+    filteredCheckInOutRows.forEach(({ participation: p, ciStatus, coStatus }) => {
+      if (p.checkInPhotoUrl) {
+        list.push({
+          studentCode: p.studentCode,
+          fullName: p.fullName,
+          className: p.className,
+          milestone: 'checkin',
+          photoUrl: p.checkInPhotoUrl,
+          capturedAt: p.checkInAt,
+          milestoneStatus: ciStatus,
+        });
+      }
+      if (p.checkOutPhotoUrl) {
+        list.push({
+          studentCode: p.studentCode,
+          fullName: p.fullName,
+          className: p.className,
+          milestone: 'checkout',
+          photoUrl: p.checkOutPhotoUrl,
+          capturedAt: p.checkOutAt,
+          milestoneStatus: coStatus,
+        });
+      }
+    });
+    return list;
+  }, [filteredCheckInOutRows]);
+
+  if (!currentEvent) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+        <p className="text-sm font-semibold text-slate-700">
+          Không tìm thấy sự kiện hoặc sự kiện đã bị xóa.
+        </p>
+        <button
+          type="button"
+          onClick={onBack}
+          className="h-10 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Quay lại danh sách sự kiện</span>
+        </button>
+      </div>
+    );
+  }
+
+  const regWindowState = evaluateEventRegistrationWindow(currentEvent);
+  const ciWindowState = evaluateFlexibleWindow({
+    isToggleOpen: currentEvent.isCheckInOpen,
+    startAt: currentEvent.checkInStartAt,
+    endAt: currentEvent.checkInEndAt,
+    durationMinutes: currentEvent.checkInDurationMinutes,
+  });
+  const coWindowState = evaluateFlexibleWindow({
+    isToggleOpen: currentEvent.isCheckOutOpen,
+    startAt: currentEvent.checkOutStartAt,
+    endAt: currentEvent.checkOutEndAt,
+    durationMinutes: currentEvent.checkOutDurationMinutes,
+  });
+
+  // Lưu cài đặt thời gian đăng ký (Tab 1)
+  const handleSaveRegistrationSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerMsg(null);
+    setErrorMsg(null);
+
+    const parsedStart = regStartStr.trim() ? new Date(regStartStr) : null;
+    const parsedEnd = regEndStr.trim() ? new Date(regEndStr) : null;
+    if (parsedStart && Number.isNaN(parsedStart.getTime())) {
+      setErrorMsg('Thời gian mở đăng ký không hợp lệ.');
+      return;
+    }
+    if (parsedEnd && Number.isNaN(parsedEnd.getTime())) {
+      setErrorMsg('Thời gian đóng đăng ký không hợp lệ.');
+      return;
+    }
+
+    setSavingRegSettings(true);
+    try {
+      await updateEventRegistrationSettings(currentEvent.id, {
+        isRegistrationOpen: isRegOpenToggle,
+        registrationStartAt: parsedStart,
+        registrationEndAt: parsedEnd,
+      });
+      setBannerMsg('Đã lưu cài đặt thời gian mở/đóng đăng ký sự kiện.');
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể lưu cài đặt đăng ký.'
+      );
+    } finally {
+      setSavingRegSettings(false);
+    }
+  };
+
+  // Lưu cài đặt thời gian Check-in hoặc Check-out (Tab 2)
+  const handleSaveMilestoneSettings = async (milestone: 'checkin' | 'checkout') => {
+    setBannerMsg(null);
+    setErrorMsg(null);
+
+    const isOpen = milestone === 'checkin' ? isCiOpenToggle : isCoOpenToggle;
+    const startRaw = milestone === 'checkin' ? ciStartStr : coStartStr;
+    const endRaw = milestone === 'checkin' ? ciEndStr : coEndStr;
+
+    const parsedStart = startRaw.trim() ? new Date(startRaw) : null;
+    const parsedEnd = endRaw.trim() ? new Date(endRaw) : null;
+    if (parsedStart && Number.isNaN(parsedStart.getTime())) {
+      setErrorMsg('Thời gian mở không hợp lệ.');
+      return;
+    }
+    if (parsedEnd && Number.isNaN(parsedEnd.getTime())) {
+      setErrorMsg('Thời gian đóng không hợp lệ.');
+      return;
+    }
+
+    if (milestone === 'checkin') setSavingCiSettings(true);
+    else setSavingCoSettings(true);
+
+    try {
+      await updateEventMilestoneSettings(currentEvent.id, milestone, {
+        isOpen,
+        startAt: parsedStart,
+        endAt: parsedEnd,
+      });
+      setBannerMsg(
+        `Đã lưu cài đặt cổng ${milestone === 'checkin' ? 'Check-in' : 'Check-out'}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể lưu cài đặt thời gian điểm danh.'
+      );
+    } finally {
+      if (milestone === 'checkin') setSavingCiSettings(false);
+      else setSavingCoSettings(false);
+    }
+  };
+
+  // Duyệt hoặc Từ chối từng mốc ảnh (Check-in / Check-out)
+  const handleReviewMilestone = async (
+    studentCode: string,
+    milestone: 'checkin' | 'checkout',
+    decision: 'approved' | 'rejected'
+  ) => {
+    setBannerMsg(null);
+    setErrorMsg(null);
+    const key = `${studentCode}_${milestone}`;
+    setReviewingKey(key);
+    try {
+      await reviewStudentMilestonePhoto({
+        eventId: currentEvent.id,
+        studentCode,
+        milestone,
+        decision,
+      });
+      setBannerMsg(
+        decision === 'approved'
+          ? `Đã duyệt ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
+          : `Đã từ chối và xóa ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} khỏi Storage cho SV ${studentCode}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể cập nhật trạng thái duyệt ảnh.'
+      );
+    } finally {
+      setReviewingKey(null);
+    }
+  };
+
+  // Duyệt hàng loạt các ảnh đang chờ duyệt
+  const handleBatchApprove = async () => {
+    setBannerMsg(null);
+    setErrorMsg(null);
+    setBatchApproving(true);
+    try {
+      const res = await batchApproveEventPendingPhotos(currentEvent.id);
+      if (res.approvedCount === 0) {
+        setBannerMsg('Hiện không có ảnh nào đang ở trạng thái chờ duyệt.');
+      } else {
+        setBannerMsg(
+          `Đã duyệt hàng loạt thành công cho ${res.approvedCount} sinh viên có ảnh chờ duyệt.`
+        );
+      }
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể duyệt hàng loạt.'
+      );
+    } finally {
+      setBatchApproving(false);
+    }
+  };
+
+  // Xuất Excel danh sách tham gia (.xlsx) với 9 cột chuẩn (PHẦN 4.3)
+  const handleExportExcel = () => {
+    setErrorMsg(null);
+    const rows = buildExportParticipationExcelRows(currentEvent, eventParticipations);
+    const worksheet = XLSX.utils.json_to_sheet(rows, {
+      header: [
+        'STT',
+        'Mã sinh viên',
+        'Họ và tên',
+        'Lớp',
+        'Thời gian đăng ký',
+        'Thời gian Check-in',
+        'Thời gian Check-out',
+        'Kết quả tham gia',
+        'Điểm rèn luyện',
+      ],
+    });
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'DanhSachThamGia');
+    const safeCode = currentEvent.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    XLSX.writeFile(workbook, `Danh_Sach_Tham_Gia_${safeCode}.xlsx`);
+    setBannerMsg(
+      `Đã xuất file Excel danh sách tham gia (${rows.length} sinh viên, giữ nguyên số điểm thập phân).`
+    );
+  };
+
+  // Tự động điền Họ tên & Lớp khi nhập MSSV trong modal Điểm danh thủ công
+  const handleManualCodeChange = (raw: string) => {
+    const upper = raw.toUpperCase();
+    setManualCode(upper);
+    setManualError(null);
+    const normalized = normalizeStudentCode(upper);
+    const foundUser = users.find((u) => u.studentCode === normalized);
+    if (foundUser) {
+      setManualName(foundUser.fullName);
+      setManualClass(foundUser.className);
+    } else {
+      const foundPart = eventParticipations.find((p) => p.studentCode === normalized);
+      if (foundPart) {
+        setManualName(foundPart.fullName);
+        setManualClass(foundPart.className);
+      }
+    }
+  };
+
+  const handleSaveManualAttendance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualError(null);
+    const code = normalizeStudentCode(manualCode);
+    if (!code || !isValidStudentCodeFormat(code)) {
+      setManualError('Mã sinh viên không hợp lệ (ví dụ hợp lệ: CT110159).');
+      return;
+    }
+    if (!manualName.trim() || !manualClass.trim()) {
+      setManualError('Vui lòng nhập đầy đủ Họ và tên và Lớp của sinh viên.');
+      return;
+    }
+
+    setManualSaving(true);
+    try {
+      await upsertManualParticipation({
+        eventId: currentEvent.id,
+        studentCode: code,
+        fullName: manualName.trim(),
+        className: manualClass.trim().toUpperCase(),
+        note:
+          manualNote.trim() ||
+          (manualLevel === 'full'
+            ? 'Điểm danh thủ công (Tham gia đủ 100% điểm)'
+            : 'Điểm danh thủ công (Tham gia một nửa 50% điểm)'),
+        attendanceLevel: manualLevel,
+      });
+      const earnedPts =
+        manualLevel === 'half'
+          ? cleanDecimalPoints(currentEvent.points / 2)
+          : cleanDecimalPoints(currentEvent.points);
+      setBannerMsg(
+        `Đã ghi nhận điểm danh thủ công cho ${manualName.trim()} (${code}): ${
+          manualLevel === 'full' ? 'Tham gia đủ' : 'Tham gia một nửa'
+        } (+${formatPoints(earnedPts)} điểm).`
+      );
+      setShowManualModal(false);
+      setManualCode('');
+      setManualName('');
+      setManualClass('');
+      setManualNote('');
+      setManualLevel('full');
+    } catch (err: unknown) {
+      setManualError(
+        err instanceof Error ? err.message : 'Không thể lưu điểm danh thủ công.'
+      );
+    } finally {
+      setManualSaving(false);
+    }
+  };
+
+  // Xử lý Import Excel trong Modal của sự kiện hiện tại
+  const applyParsedSheet = (rows2D: unknown[][], fileName: string) => {
+    setExcelError(null);
+    setUploadedFileName(fileName);
+    const result = parseAttendanceSheetRows(rows2D);
+    setParseResult(result);
+    setPreviewRows(result.rows);
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        setExcelError('File Excel không có trang tính nào.');
+        return;
+      }
+      const worksheet = workbook.Sheets[firstSheetName];
+      const rows2D = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+        header: 1,
+        defval: '',
+      });
+      applyParsedSheet(rows2D, file.name);
+    } catch (err: unknown) {
+      setExcelError(
+        err instanceof Error ? err.message : 'Không thể đọc file Excel.'
+      );
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleLoadSampleExcel = () => {
+    const ws = XLSX.utils.aoa_to_sheet(SAMPLE_SHEET_AOA);
+    const rows2D = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1,
+      defval: '',
+    });
+    applyParsedSheet(rows2D, 'Mau_Diem_Danh_Su_Kien_ACTVN.xlsx');
+  };
+
+  const handleDownloadSampleExcel = () => {
+    const ws = XLSX.utils.aoa_to_sheet(SAMPLE_SHEET_AOA);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'DanhSachThamGia');
+    XLSX.writeFile(wb, 'Mau_Diem_Danh_Su_Kien_ACTVN.xlsx');
+  };
+
+  const validAttendedExcelRows = previewRows.filter((r) => r.isValid && r.isAttended);
+  const errorExcelRows = previewRows.filter((r) => !r.isValid);
+
+  const handleConfirmExcelImport = async () => {
+    setExcelError(null);
+    if (errorExcelRows.length > 0) {
+      setExcelError(
+        `Còn ${errorExcelRows.length} dòng lỗi. Vui lòng bấm "Loại bỏ dòng lỗi" trước khi lưu.`
+      );
+      return;
+    }
+    if (validAttendedExcelRows.length === 0) {
+      setExcelError('Không có dòng hợp lệ nào được đánh dấu Có mặt = "X".');
+      return;
+    }
+
+    setExcelSaving(true);
+    try {
+      const res = await importExcelParticipations(currentEvent.id, validAttendedExcelRows);
+      setBannerMsg(
+        `Đã import thành công ${res.savedCount} sinh viên có mặt ("X") cho sự kiện "${currentEvent.title}".`
+      );
+      setShowExcelModal(false);
+      setParseResult(null);
+      setPreviewRows([]);
+      setUploadedFileName(null);
+    } catch (err: unknown) {
+      setExcelError(err instanceof Error ? err.message : 'Lỗi khi import dữ liệu.');
+    } finally {
+      setExcelSaving(false);
+    }
+  };
+
+  const openPhotoInLightbox = (studentCode: string, milestone: 'checkin' | 'checkout') => {
+    const idx = lightboxItems.findIndex(
+      (item) => item.studentCode === studentCode && item.milestone === milestone
+    );
+    if (idx !== -1) {
+      setLightboxIndex(idx);
+    }
+  };
+
+  const activeLightboxItem =
+    lightboxIndex !== null && lightboxItems[lightboxIndex]
+      ? lightboxItems[lightboxIndex]
+      : null;
+
+  return (
+    <div className="space-y-5">
+      {/* 3.1. THANH TIÊU ĐỀ TRANG TOÀN MÀN HÌNH (HEADER) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Quay lại</span>
+          </button>
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="font-semibold text-slate-600">{semesterName}</span>
+              <span>·</span>
+              <span className="font-mono">{formatDateVN(currentEvent.eventDate, true)}</span>
+              <span>·</span>
+              <span className="font-mono font-bold text-emerald-700">
+                +{formatPoints(currentEvent.points)} điểm rèn luyện
+              </span>
+            </div>
+            <h2 className="text-lg font-bold text-slate-900 leading-snug mt-0.5 truncate">
+              {currentEvent.title}
+            </h2>
+          </div>
+        </div>
+
+        {/* Bên phải: 3 nút công cụ quản trị */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setManualError(null);
+              setShowManualModal(true);
+            }}
+            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Điểm danh thủ công</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setExcelError(null);
+              setShowExcelModal(true);
+            }}
+            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Import Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>Xuất Excel danh sách tham gia</span>
+          </button>
+        </div>
+      </div>
+
+      {bannerMsg && (
+        <div
+          role="status"
+          className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-emerald-900 font-medium"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{bannerMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBannerMsg(null)}
+            className="text-emerald-700 hover:text-emerald-950 font-semibold px-2 cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-red-800 font-medium"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-red-700 hover:text-red-950 font-semibold px-2 cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* 3.2. HAI TAB LỚN BÊN DƯỚI HEADER */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 inline-flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('registrations')}
+          className={`h-10 px-5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+            activeTab === 'registrations'
+              ? 'bg-red-600 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+          }`}
+        >
+          <ClipboardList className="w-4 h-4" />
+          <span>Danh sách đăng kí ({eventParticipations.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('checkinout')}
+          className={`h-10 px-5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+            activeTab === 'checkinout'
+              ? 'bg-red-600 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+          }`}
+        >
+          <QrCode className="w-4 h-4" />
+          <span>Check in/out ({eventParticipations.length})</span>
+          {filterCounts.pending > 0 && (
+            <span className="px-2 py-0.5 text-[11px] font-mono rounded-md bg-orange-500 text-white">
+              {filterCounts.pending} chờ duyệt
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* =====================================================================
+          3.3. NỘI DUNG TAB 1: DANH SÁCH ĐĂNG KÍ
+      ===================================================================== */}
+      {activeTab === 'registrations' && (
+        <div className="space-y-5">
+          {/* Khối trên — Cài đặt thời gian đăng ký */}
+          <form
+            onSubmit={handleSaveRegistrationSettings}
+            className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-red-600 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Cài đặt thời gian mở / đóng đăng ký sự kiện
+                </h3>
+                <span
+                  className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                    regWindowState.badge === 'Đang mở'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : regWindowState.badge === 'Sắp mở'
+                      ? 'bg-blue-100 text-blue-800'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {regWindowState.badge}
+                </span>
+              </div>
+
+              <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isRegOpenToggle}
+                  onChange={(e) => setIsRegOpenToggle(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                />
+                <span>Bật cho phép sinh viên đăng ký</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label
+                  htmlFor="reg-start-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Thời gian mở đăng ký
+                </label>
+                <input
+                  id="reg-start-input"
+                  type="datetime-local"
+                  value={regStartStr}
+                  onChange={(e) => setRegStartStr(e.target.value)}
+                  className="w-full h-10 px-3 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reg-end-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Thời gian đóng đăng ký (mặc định 22:00 hôm trước sự kiện)
+                </label>
+                <input
+                  id="reg-end-input"
+                  type="datetime-local"
+                  value={regEndStr}
+                  onChange={(e) => setRegEndStr(e.target.value)}
+                  className="w-full h-10 px-3 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRegEndStr(
+                      toDatetimeLocalInputString(
+                        computeDefaultRegistrationEndAt(currentEvent.eventDate)
+                      )
+                    )
+                  }
+                  className="h-10 px-3 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Đặt 22:00 hôm trước
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingRegSettings}
+                  className="h-10 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {savingRegSettings ? 'Đang lưu...' : 'Lưu cài đặt'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Khối dưới — Bảng danh sách đã đăng ký (Đúng 5 cột: STT, Mã sinh viên, Họ và tên, Lớp, Thời gian đăng ký) */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Bảng danh sách sinh viên đã đăng ký ({eventParticipations.length})
+                </h3>
+              </div>
+
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={regSearch}
+                  onChange={(e) => setRegSearch(e.target.value)}
+                  placeholder="Tìm nhanh theo MSSV, Họ tên, Lớp..."
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+            </div>
+
+            {eventParticipations.length === 0 ? (
+              <div className="p-12 text-center">
+                <p className="text-sm font-bold text-slate-600">Chưa có lượt đăng kí</p>
+              </div>
+            ) : filteredRegistrationRows.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                Không tìm thấy sinh viên nào khớp với từ khóa tìm kiếm.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500">
+                      <th className="py-3 px-4 w-16">STT</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Mã sinh viên</th>
+                      <th className="py-3 px-4">Họ và tên</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Lớp</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Thời gian đăng ký</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {filteredRegistrationRows.map((p, idx) => (
+                      <tr key={p.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
+                          {p.studentCode}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-900">
+                          {p.fullName}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                          {p.className}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                          {formatDateVN(p.registeredAt || p.checkInAt || p.reviewedAt, true)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          3.4. NỘI DUNG TAB 2: CHECK IN/OUT (BỐ CỤC KIỂU A — 1 BẢNG TỔNG HỢP)
+      ===================================================================== */}
+      {activeTab === 'checkinout' && (
+        <div className="space-y-5">
+          {/* Hàng 1 — 2 thẻ cài đặt song song: Thẻ trái Check-in, Thẻ phải Check-out */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Thẻ trái: Cài đặt Check-in */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900">Cài đặt Check-in</span>
+                  <span
+                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                      ciWindowState.isOpen
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {ciWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
+                  </span>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isCiOpenToggle}
+                    onChange={(e) => setIsCiOpenToggle(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                  />
+                  <span>Bật Check-in</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="roster-ci-start"
+                    className="block text-xs font-semibold text-slate-600 mb-1"
+                  >
+                    Thời gian mở Check-in
+                  </label>
+                  <input
+                    id="roster-ci-start"
+                    type="datetime-local"
+                    value={ciStartStr}
+                    onChange={(e) => setCiStartStr(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="roster-ci-end"
+                    className="block text-xs font-semibold text-slate-600 mb-1"
+                  >
+                    Thời gian đóng Check-in
+                  </label>
+                  <input
+                    id="roster-ci-end"
+                    type="datetime-local"
+                    value={ciEndStr}
+                    onChange={(e) => setCiEndStr(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const in30 = new Date(now.getTime() + 30 * 60000);
+                    setIsCiOpenToggle(true);
+                    setCiStartStr(toDatetimeLocalInputString(now));
+                    setCiEndStr(toDatetimeLocalInputString(in30));
+                  }}
+                  className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                >
+                  Mở nhanh 30 phút
+                </button>
+
+                <button
+                  type="button"
+                  disabled={savingCiSettings}
+                  onClick={() => handleSaveMilestoneSettings('checkin')}
+                  className="h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl cursor-pointer"
+                >
+                  {savingCiSettings ? 'Đang lưu...' : 'Lưu Check-in'}
+                </button>
+              </div>
+            </div>
+
+            {/* Thẻ phải: Cài đặt Check-out */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900">Cài đặt Check-out</span>
+                  <span
+                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                      coWindowState.isOpen
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {coWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
+                  </span>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isCoOpenToggle}
+                    onChange={(e) => setIsCoOpenToggle(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                  />
+                  <span>Bật Check-out</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="roster-co-start"
+                    className="block text-xs font-semibold text-slate-600 mb-1"
+                  >
+                    Thời gian mở Check-out
+                  </label>
+                  <input
+                    id="roster-co-start"
+                    type="datetime-local"
+                    value={coStartStr}
+                    onChange={(e) => setCoStartStr(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="roster-co-end"
+                    className="block text-xs font-semibold text-slate-600 mb-1"
+                  >
+                    Thời gian đóng Check-out
+                  </label>
+                  <input
+                    id="roster-co-end"
+                    type="datetime-local"
+                    value={coEndStr}
+                    onChange={(e) => setCoEndStr(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const in30 = new Date(now.getTime() + 30 * 60000);
+                    setIsCoOpenToggle(true);
+                    setCoStartStr(toDatetimeLocalInputString(now));
+                    setCoEndStr(toDatetimeLocalInputString(in30));
+                  }}
+                  className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                >
+                  Mở nhanh 30 phút
+                </button>
+
+                <button
+                  type="button"
+                  disabled={savingCoSettings}
+                  onClick={() => handleSaveMilestoneSettings('checkout')}
+                  className="h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl cursor-pointer"
+                >
+                  {savingCoSettings ? 'Đang lưu...' : 'Lưu Check-out'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Hàng 2 — Thanh lọc & duyệt nhanh */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${filterCounts.all})` },
+                  { id: 'full', label: `Tham gia đủ (${filterCounts.full})` },
+                  { id: 'half', label: `Tham gia một nửa (${filterCounts.half})` },
+                  { id: 'none', label: `Chưa điểm danh (${filterCounts.none})` },
+                  { id: 'pending', label: `Chờ duyệt (${filterCounts.pending})` },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setCioFilter(pill.id)}
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    cioFilter === pill.id
+                      ? 'bg-red-600 text-white'
+                      : 'bg-orange-500/10 text-orange-800 hover:bg-orange-500 hover:text-white'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={cioSearch}
+                  onChange={(e) => setCioSearch(e.target.value)}
+                  placeholder="Tìm MSSV, Họ tên, Lớp..."
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={batchApproving || filterCounts.pending === 0}
+                onClick={handleBatchApprove}
+                className="h-9 px-4 bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <CheckCheck className="w-4 h-4" />
+                <span>
+                  {batchApproving
+                    ? 'Đang duyệt...'
+                    : `Duyệt hàng loạt (${filterCounts.pending})`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Hàng 3 — 1 Bảng tổng hợp toàn chiều rộng */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            {filteredCheckInOutRows.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Không có bản ghi nào trong bộ lọc hiện tại.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500">
+                      <th className="py-3 px-3 w-12">STT</th>
+                      <th className="py-3 px-3 whitespace-nowrap">MSSV</th>
+                      <th className="py-3 px-3">Họ và tên</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Lớp</th>
+                      <th className="py-3 px-3">Ảnh Check-in</th>
+                      <th className="py-3 px-3">Ảnh Check-out</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Đánh giá & Điểm</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Trạng thái duyệt</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredCheckInOutRows.map(
+                      ({ participation: p, ciStatus, coStatus, summary, hasPending }, idx) => (
+                        <tr key={p.id} className="hover:bg-slate-50/80 align-middle">
+                          <td className="py-3 px-3 font-mono text-slate-500">{idx + 1}</td>
+                          <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {p.studentCode}
+                          </td>
+                          <td className="py-3 px-3 font-semibold text-slate-900">
+                            {p.fullName}
+                          </td>
+                          <td className="py-3 px-3 font-mono text-slate-700 whitespace-nowrap">
+                            {p.className}
+                          </td>
+
+                          {/* Cột Ảnh Check-in */}
+                          <td className="py-3 px-3">
+                            {p.checkInPhotoUrl ? (
+                              <div className="flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openPhotoInLightbox(p.studentCode, 'checkin')}
+                                  title="Bấm để phóng to kiểm tra khuôn mặt & Watermark"
+                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
+                                >
+                                  <img
+                                    src={p.checkInPhotoUrl}
+                                    alt={`Ảnh Check-in của ${p.studentCode}`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                    <ZoomIn className="w-4 h-4 text-white" />
+                                  </span>
+                                </button>
+                                <div className="space-y-1 min-w-0">
+                                  <div className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                    {formatDateVN(p.checkInAt, true)}
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        reviewingKey === `${p.studentCode}_checkin` ||
+                                        ciStatus === 'approved'
+                                      }
+                                      onClick={() =>
+                                        handleReviewMilestone(
+                                          p.studentCode,
+                                          'checkin',
+                                          'approved'
+                                        )
+                                      }
+                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                        ciStatus === 'approved'
+                                          ? 'bg-emerald-100 text-emerald-800 cursor-default'
+                                          : 'bg-red-600 hover:bg-red-700 text-white'
+                                      }`}
+                                    >
+                                      {ciStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={reviewingKey === `${p.studentCode}_checkin`}
+                                      onClick={() =>
+                                        handleReviewMilestone(
+                                          p.studentCode,
+                                          'checkin',
+                                          'rejected'
+                                        )
+                                      }
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white cursor-pointer"
+                                    >
+                                      Từ chối
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : ciStatus === 'rejected' ? (
+                              <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Đã từ chối (đã xóa ảnh)</span>
+                              </span>
+                            ) : ciStatus === 'approved' ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Đã xác nhận ({ p.source === 'manual' ? 'Thủ công' : 'Excel' })</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Chưa có ảnh</span>
+                            )}
+                          </td>
+
+                          {/* Cột Ảnh Check-out */}
+                          <td className="py-3 px-3">
+                            {p.checkOutPhotoUrl ? (
+                              <div className="flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openPhotoInLightbox(p.studentCode, 'checkout')
+                                  }
+                                  title="Bấm để phóng to kiểm tra khuôn mặt & Watermark"
+                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
+                                >
+                                  <img
+                                    src={p.checkOutPhotoUrl}
+                                    alt={`Ảnh Check-out của ${p.studentCode}`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                    <ZoomIn className="w-4 h-4 text-white" />
+                                  </span>
+                                </button>
+                                <div className="space-y-1 min-w-0">
+                                  <div className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                    {formatDateVN(p.checkOutAt, true)}
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        reviewingKey === `${p.studentCode}_checkout` ||
+                                        coStatus === 'approved'
+                                      }
+                                      onClick={() =>
+                                        handleReviewMilestone(
+                                          p.studentCode,
+                                          'checkout',
+                                          'approved'
+                                        )
+                                      }
+                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                        coStatus === 'approved'
+                                          ? 'bg-emerald-100 text-emerald-800 cursor-default'
+                                          : 'bg-red-600 hover:bg-red-700 text-white'
+                                      }`}
+                                    >
+                                      {coStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={reviewingKey === `${p.studentCode}_checkout`}
+                                      onClick={() =>
+                                        handleReviewMilestone(
+                                          p.studentCode,
+                                          'checkout',
+                                          'rejected'
+                                        )
+                                      }
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white cursor-pointer"
+                                    >
+                                      Từ chối
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : coStatus === 'rejected' ? (
+                              <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Đã từ chối (đã xóa ảnh)</span>
+                              </span>
+                            ) : coStatus === 'approved' ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Đã xác nhận ({ p.source === 'manual' ? 'Thủ công' : 'Excel' })</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Chưa có ảnh</span>
+                            )}
+                          </td>
+
+                          {/* Cột Đánh giá & Điểm (giữ nguyên số thập phân) */}
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div
+                              className={`font-bold ${
+                                summary.attendanceLevel === 'full'
+                                  ? 'text-emerald-700'
+                                  : summary.attendanceLevel === 'half'
+                                  ? 'text-amber-700'
+                                  : 'text-slate-500'
+                              }`}
+                            >
+                              {summary.resultLabel}
+                            </div>
+                            <div className="font-mono font-bold text-slate-900 mt-0.5">
+                              +{formatPoints(summary.earnedPoints)} /{' '}
+                              {formatPoints(currentEvent.points)} điểm
+                            </div>
+                          </td>
+
+                          {/* Cột Trạng thái duyệt */}
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {hasPending ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Chờ duyệt ảnh</span>
+                              </span>
+                            ) : summary.attendanceLevel !== 'none' ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Đã duyệt</span>
+                              </span>
+                            ) : ciStatus === 'rejected' || coStatus === 'rejected' ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-red-600">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Bị từ chối</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">Chưa điểm danh</span>
+                            )}
+                          </td>
+
+                          {/* Cột Thao tác */}
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setManualCode(p.studentCode);
+                                  setManualName(p.fullName);
+                                  setManualClass(p.className);
+                                  setManualLevel(
+                                    summary.attendanceLevel === 'half' ? 'half' : 'full'
+                                  );
+                                  setManualNote(p.note || '');
+                                  setManualError(null);
+                                  setShowManualModal(true);
+                                }}
+                                className="h-7 px-2.5 text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-lg cursor-pointer"
+                              >
+                                Sửa mức điểm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeParticipation(currentEvent.id, p.studentCode)}
+                                title="Xóa bản ghi của sinh viên này"
+                                aria-label={`Xóa bản ghi của ${p.studentCode}`}
+                                className="h-7 w-7 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          HỘP PHÓNG TO ẢNH (LIGHTBOX MODAL)
+      ===================================================================== */}
+      {activeLightboxItem && lightboxIndex !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phóng to ảnh điểm danh"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+        >
+          <div className="bg-slate-900 text-white w-full max-w-3xl rounded-2xl border border-slate-700 overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2 py-0.5 text-[11px] font-bold rounded-md ${
+                      activeLightboxItem.milestone === 'checkin'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-orange-500 text-white'
+                    }`}
+                  >
+                    {activeLightboxItem.milestone === 'checkin' ? 'CHECK-IN' : 'CHECK-OUT'}
+                  </span>
+                  <span className="text-sm font-bold truncate">
+                    {activeLightboxItem.fullName} ({activeLightboxItem.studentCode} · Lớp{' '}
+                    {activeLightboxItem.className})
+                  </span>
+                </div>
+                <div className="text-xs text-slate-400 font-mono mt-0.5">
+                  Thời gian chụp: {formatDateVN(activeLightboxItem.capturedAt, true)} · Ảnh{' '}
+                  {lightboxIndex + 1}/{lightboxItems.length}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(null)}
+                aria-label="Đóng hộp phóng to ảnh"
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative bg-black flex-1 flex items-center justify-center p-4 overflow-hidden">
+              {lightboxItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex(
+                      (lightboxIndex - 1 + lightboxItems.length) % lightboxItems.length
+                    )
+                  }
+                  aria-label="Ảnh trước"
+                  className="absolute left-3 z-10 w-10 h-10 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+
+              <img
+                src={activeLightboxItem.photoUrl}
+                alt={`Ảnh ${activeLightboxItem.milestone} của ${activeLightboxItem.studentCode}`}
+                className="max-h-[65vh] w-auto max-w-full object-contain rounded-lg"
+              />
+
+              {lightboxItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex((lightboxIndex + 1) % lightboxItems.length)
+                  }
+                  aria-label="Ảnh tiếp theo"
+                  className="absolute right-3 z-10 w-10 h-10 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-300">
+                Trạng thái mốc hiện tại:{' '}
+                <strong
+                  className={
+                    activeLightboxItem.milestoneStatus === 'approved'
+                      ? 'text-emerald-400'
+                      : activeLightboxItem.milestoneStatus === 'rejected'
+                      ? 'text-red-400'
+                      : 'text-amber-400'
+                  }
+                >
+                  {activeLightboxItem.milestoneStatus === 'approved'
+                    ? 'Đã duyệt'
+                    : activeLightboxItem.milestoneStatus === 'rejected'
+                    ? 'Đã từ chối'
+                    : 'Chờ duyệt'}
+                </strong>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleReviewMilestone(
+                      activeLightboxItem.studentCode,
+                      activeLightboxItem.milestone,
+                      'rejected'
+                    );
+                    setLightboxIndex(null);
+                  }}
+                  className="h-10 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>Từ chối & Xóa ảnh khỏi Storage</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleReviewMilestone(
+                      activeLightboxItem.studentCode,
+                      activeLightboxItem.milestone,
+                      'approved'
+                    );
+                  }}
+                  className="h-10 px-5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Duyệt ảnh này</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL ĐIỂM DANH THỦ CÔNG (HỖ TRỢ CHỌN THAM GIA ĐỦ 100% HOẶC MỘT NỬA 50%)
+      ===================================================================== */}
+      {showManualModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manual-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 id="manual-modal-title" className="text-base font-bold text-slate-900">
+                  Điểm danh thủ công
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Thêm hoặc cập nhật điểm cho cả sinh viên chưa đăng ký trước
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManualModal(false)}
+                aria-label="Đóng hộp thoại điểm danh thủ công"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {manualError && (
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+                {manualError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveManualAttendance} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="manual-mssv-input"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Mã số sinh viên (MSSV) <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="manual-mssv-input"
+                    type="text"
+                    required
+                    value={manualCode}
+                    onChange={(e) => handleManualCodeChange(e.target.value)}
+                    placeholder="VD: CT110159"
+                    className="w-full h-10 px-3 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="manual-class-input"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Lớp <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="manual-class-input"
+                    type="text"
+                    required
+                    value={manualClass}
+                    onChange={(e) => setManualClass(e.target.value.toUpperCase())}
+                    placeholder="VD: CT7A"
+                    className="w-full h-10 px-3 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="manual-name-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Họ và tên sinh viên <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="manual-name-input"
+                  type="text"
+                  required
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  placeholder="Nhập họ và tên đầy đủ"
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              {/* Lựa chọn Mức độ ghi nhận điểm (Tham gia đủ 100% hoặc Tham gia một nửa 50%) */}
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Mức độ ghi nhận tham gia <span className="text-red-600">*</span>
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setManualLevel('full')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      manualLevel === 'full'
+                        ? 'border-red-600 bg-red-50/70 text-slate-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Tham gia đủ (100% điểm)</div>
+                    <div className="text-sm font-mono font-bold text-emerald-700 mt-0.5">
+                      +{formatPoints(currentEvent.points)} điểm
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setManualLevel('half')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      manualLevel === 'half'
+                        ? 'border-red-600 bg-red-50/70 text-slate-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Tham gia một nửa (50% điểm)</div>
+                    <div className="text-sm font-mono font-bold text-amber-700 mt-0.5">
+                      +{formatPoints(cleanDecimalPoints(currentEvent.points / 2))} điểm
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="manual-note-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Ghi chú
+                </label>
+                <input
+                  id="manual-note-input"
+                  type="text"
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="VD: Điểm danh bổ sung, Ban tổ chức..."
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="h-10 px-4 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualSaving}
+                  className="h-10 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{manualSaving ? 'Đang lưu...' : 'Lưu điểm danh thủ công'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL IMPORT EXCEL CHO SỰ KIỆN HIỆN TẠI
+      ===================================================================== */}
+      {showExcelModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="excel-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white w-full max-w-4xl rounded-2xl border border-slate-200 p-6 shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="min-w-0">
+                <h3 id="excel-modal-title" className="text-base font-bold text-slate-900 truncate">
+                  Import Excel cho sự kiện: {currentEvent.title}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tự động nhận diện 6 cột: STT, Mã sinh viên, Họ và tên, Lớp, Có mặt ("X"), Ghi chú
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExcelModal(false)}
+                aria-label="Đóng hộp thoại Import Excel"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="py-4 overflow-y-auto space-y-4 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleExcelFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Chọn file Excel (.xlsx, .xls)</span>
+                  </button>
+                  {uploadedFileName && (
+                    <span className="text-xs font-mono text-slate-600">
+                      {uploadedFileName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleExcel}
+                    className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải file mẫu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLoadSampleExcel}
+                    className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Nạp dữ liệu mẫu</span>
+                  </button>
+                </div>
+              </div>
+
+              {excelError && (
+                <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+                  {excelError}
+                </div>
+              )}
+
+              {parseResult?.fatalError && (
+                <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+                  {parseResult.fatalError}
+                </div>
+              )}
+
+              {parseResult && !parseResult.fatalError && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+                    <div>
+                      Hợp lệ & Có mặt ("X"):{' '}
+                      <strong className="text-emerald-700 font-mono">
+                        {validAttendedExcelRows.length} SV
+                      </strong>{' '}
+                      · Dòng lỗi:{' '}
+                      <strong className="text-red-600 font-mono">
+                        {errorExcelRows.length} dòng
+                      </strong>
+                    </div>
+
+                    {errorExcelRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewRows((prev) => prev.filter((r) => r.isValid))
+                        }
+                        className="h-8 px-3 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                      >
+                        Loại bỏ tất cả dòng lỗi ({errorExcelRows.length})
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-72">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 font-bold text-slate-500">
+                          <th className="py-2 px-3">STT</th>
+                          <th className="py-2 px-3">Mã sinh viên</th>
+                          <th className="py-2 px-3">Họ và tên</th>
+                          <th className="py-2 px-3">Lớp</th>
+                          <th className="py-2 px-3 text-center">Có mặt</th>
+                          <th className="py-2 px-3">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {previewRows.map((row) => (
+                          <tr
+                            key={row.rowIndex}
+                            className={!row.isValid ? 'bg-red-50 text-red-900' : ''}
+                          >
+                            <td className="py-2 px-3 font-mono">{row.stt}</td>
+                            <td className="py-2 px-3 font-mono font-bold">
+                              {row.studentCode || '(Thiếu mã)'}
+                            </td>
+                            <td className="py-2 px-3">{row.fullName}</td>
+                            <td className="py-2 px-3 font-mono">{row.className}</td>
+                            <td className="py-2 px-3 text-center font-mono font-bold">
+                              {row.isAttended ? 'X' : '—'}
+                            </td>
+                            <td className="py-2 px-3">
+                              {!row.isValid ? (
+                                <span className="text-red-700 font-semibold">
+                                  {row.errorReason}
+                                </span>
+                              ) : row.isAttended ? (
+                                <span className="text-emerald-700 font-semibold">
+                                  Hợp lệ (+{formatPoints(currentEvent.points)} điểm)
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Vắng mặt (bỏ qua)</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExcelModal(false)}
+                className="h-10 px-4 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={excelSaving || validAttendedExcelRows.length === 0}
+                onClick={handleConfirmExcelImport}
+                className="h-10 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white rounded-xl cursor-pointer"
+              >
+                {excelSaving
+                  ? 'Đang lưu...'
+                  : `Xác nhận lưu (${validAttendedExcelRows.length} SV có mặt)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

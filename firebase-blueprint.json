@@ -30,7 +30,7 @@
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Auth UID của tài khoản Microsoft đã liên kết (hoặc null nếu được import trước)",
+          "description": "Firebase Auth UID của tài khoản đã liên kết (hoặc null nếu được import trước)",
           "maxLength": 128
         },
         "email": {
@@ -94,7 +94,7 @@
         },
         "points": {
           "type": "number",
-          "description": "Số điểm rèn luyện được cộng khi tham gia sự kiện"
+          "description": "Số điểm rèn luyện được cộng khi tham gia sự kiện (hỗ trợ số thập phân)"
         },
         "description": {
           "type": "string",
@@ -106,13 +106,55 @@
           "enum": ["upcoming", "ongoing", "reviewing", "finalized"],
           "description": "Trạng thái sự kiện"
         },
+        "isRegistrationOpen": {
+          "type": "boolean",
+          "description": "Trạng thái bật/tắt cổng đăng ký sự kiện"
+        },
+        "registrationStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm mở cổng đăng ký sự kiện"
+        },
+        "registrationEndAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm đóng cổng đăng ký sự kiện"
+        },
         "isCheckInOpen": {
           "type": "boolean",
-          "description": "Trạng thái mở cổng check-in cho Giai đoạn 2"
+          "description": "Trạng thái mở cổng check-in"
         },
         "isCheckOutOpen": {
           "type": "boolean",
-          "description": "Trạng thái mở cổng check-out cho Giai đoạn 2"
+          "description": "Trạng thái mở cổng check-out"
+        },
+        "checkInStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm bắt đầu mở cổng Check-in"
+        },
+        "checkInEndAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm đóng cổng Check-in"
+        },
+        "checkInDurationMinutes": {
+          "type": "number",
+          "description": "Thời lượng mở cổng Check-in (phút)"
+        },
+        "checkOutStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm bắt đầu mở cổng Check-out"
+        },
+        "checkOutEndAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm đóng cổng Check-out"
+        },
+        "checkOutDurationMinutes": {
+          "type": "number",
+          "description": "Thời lượng mở cổng Check-out (phút)"
         },
         "finalizedAt": {
           "type": "string",
@@ -201,25 +243,59 @@
           "enum": ["registered", "pending_review", "approved", "rejected"],
           "description": "Trạng thái xác nhận tham gia"
         },
+        "registeredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm sinh viên đăng ký tham gia sự kiện"
+        },
         "checkInPhotoPath": {
           "type": "string",
           "description": "Đường dẫn ảnh check-in trên Firebase Storage",
           "maxLength": 300
         },
+        "checkInPhotoUrl": {
+          "type": "string",
+          "description": "URL tải ảnh check-in từ Firebase Storage",
+          "maxLength": 2000
+        },
         "checkInAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Thời điểm check-in"
+          "description": "Thời điểm chụp ảnh check-in"
+        },
+        "checkInStatus": {
+          "type": "string",
+          "enum": ["none", "pending_review", "approved", "rejected"],
+          "description": "Trạng thái duyệt ảnh check-in"
         },
         "checkOutPhotoPath": {
           "type": "string",
           "description": "Đường dẫn ảnh check-out trên Firebase Storage",
           "maxLength": 300
         },
+        "checkOutPhotoUrl": {
+          "type": "string",
+          "description": "URL tải ảnh check-out từ Firebase Storage",
+          "maxLength": 2000
+        },
         "checkOutAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Thời điểm check-out"
+          "description": "Thời điểm chụp ảnh check-out"
+        },
+        "checkOutStatus": {
+          "type": "string",
+          "enum": ["none", "pending_review", "approved", "rejected"],
+          "description": "Trạng thái duyệt ảnh check-out"
+        },
+        "attendanceLevel": {
+          "type": "string",
+          "enum": ["none", "half", "full"],
+          "description": "Mức độ tham gia: full (100% điểm), half (50% điểm), none (0 điểm)"
+        },
+        "earnedPoints": {
+          "type": "number",
+          "description": "Điểm rèn luyện thực nhận (chấp nhận cả số nguyên và số thập phân)"
         },
         "reviewedBy": {
           "type": "string",

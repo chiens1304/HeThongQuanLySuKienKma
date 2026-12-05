@@ -83,7 +83,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'title', 'semesterId', 'eventDate', 'points', 'description',
-          'status', 'isCheckInOpen', 'isCheckOutOpen',
+          'status',
+          'isRegistrationOpen', 'registrationStartAt', 'registrationEndAt',
+          'isCheckInOpen', 'isCheckOutOpen',
+          'checkInStartAt', 'checkInEndAt', 'checkInDurationMinutes',
+          'checkOutStartAt', 'checkOutEndAt', 'checkOutDurationMinutes',
           'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt', 'createdAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -92,12 +96,29 @@ service cloud.firestore {
         && (data.points is int || data.points is float) && data.points >= 0 && data.points <= 1000
         && data.description is string && data.description.size() <= 3000
         && (data.status == 'upcoming' || data.status == 'ongoing' || data.status == 'reviewing' || data.status == 'finalized')
+        && (!('isRegistrationOpen' in data) || data.isRegistrationOpen is bool)
+        && (!('registrationStartAt' in data) || data.registrationStartAt == null || data.registrationStartAt is timestamp)
+        && (!('registrationEndAt' in data) || data.registrationEndAt == null || data.registrationEndAt is timestamp)
         && data.isCheckInOpen is bool
         && data.isCheckOutOpen is bool
+        && (!('checkInStartAt' in data) || data.checkInStartAt == null || data.checkInStartAt is timestamp)
+        && (!('checkInEndAt' in data) || data.checkInEndAt == null || data.checkInEndAt is timestamp)
+        && (!('checkInDurationMinutes' in data) || data.checkInDurationMinutes == null || ((data.checkInDurationMinutes is int || data.checkInDurationMinutes is float) && data.checkInDurationMinutes >= 1 && data.checkInDurationMinutes <= 1440))
+        && (!('checkOutStartAt' in data) || data.checkOutStartAt == null || data.checkOutStartAt is timestamp)
+        && (!('checkOutEndAt' in data) || data.checkOutEndAt == null || data.checkOutEndAt is timestamp)
+        && (!('checkOutDurationMinutes' in data) || data.checkOutDurationMinutes == null || ((data.checkOutDurationMinutes is int || data.checkOutDurationMinutes is float) && data.checkOutDurationMinutes >= 1 && data.checkOutDurationMinutes <= 1440))
         && (data.finalizedAt == null || data.finalizedAt is timestamp)
         && (data.imagesExpireAt == null || data.imagesExpireAt is timestamp)
         && (data.imagesPurgedAt == null || data.imagesPurgedAt is timestamp)
         && data.createdAt is timestamp;
+    }
+
+    function isValidMilestoneStatus(st) {
+      return st == null || st == 'none' || st == 'pending_review' || st == 'approved' || st == 'rejected';
+    }
+
+    function isValidAttendanceLevel(lv) {
+      return lv == null || lv == 'none' || lv == 'half' || lv == 'full';
     }
 
     function isValidParticipation(data) {
@@ -109,8 +130,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
-          'note', 'source', 'status',
-          'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt',
+          'note', 'source', 'status', 'registeredAt',
+          'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
+          'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus',
+          'attendanceLevel', 'earnedPoints',
           'reviewedBy', 'reviewedAt'
         ])
         && data.eventId is string && isValidId(data.eventId)
@@ -121,10 +144,17 @@ service cloud.firestore {
         && data.note is string && data.note.size() <= 500
         && (data.source == 'excel_import' || data.source == 'manual' || data.source == 'web_checkin')
         && (data.status == 'registered' || data.status == 'pending_review' || data.status == 'approved' || data.status == 'rejected')
+        && (!('registeredAt' in data) || data.registeredAt == null || data.registeredAt is timestamp)
         && (data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 300))
+        && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || (data.checkInPhotoUrl is string && data.checkInPhotoUrl.size() <= 2000))
         && (data.checkInAt == null || data.checkInAt is timestamp)
+        && (!('checkInStatus' in data) || isValidMilestoneStatus(data.checkInStatus))
         && (data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 300))
+        && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || (data.checkOutPhotoUrl is string && data.checkOutPhotoUrl.size() <= 2000))
         && (data.checkOutAt == null || data.checkOutAt is timestamp)
+        && (!('checkOutStatus' in data) || isValidMilestoneStatus(data.checkOutStatus))
+        && (!('attendanceLevel' in data) || isValidAttendanceLevel(data.attendanceLevel))
+        && (!('earnedPoints' in data) || data.earnedPoints == null || ((data.earnedPoints is int || data.earnedPoints is float) && data.earnedPoints >= 0 && data.earnedPoints <= 1000))
         && (data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 64))
         && (data.reviewedAt == null || data.reviewedAt is timestamp);
     }
@@ -156,7 +186,6 @@ service cloud.firestore {
 
     // 4.2. users/{studentCode}
     match /users/{studentCode} {
-      // PII Isolation: Sinh viên chỉ được đọc hồ sơ của chính mình; Admin được đọc tất cả để quản lý lớp & phân quyền
       allow get: if isActvnUser()
         && isValidStudentCode(studentCode)
         && (isOwnStudentCode(studentCode) || isAdmin());
@@ -164,10 +193,6 @@ service cloud.firestore {
       allow list: if isActvnUser()
         && (isAdmin() || existing().uid == request.auth.uid);
 
-      // Khi sinh viên tự tạo hồ sơ mới (create):
-      // Chỉ cho phép khi studentCode khớp phần trước @ trong request.auth.token.email (so sánh viết hoa),
-      // request.resource.data.role == 'student', request.resource.data.uid == request.auth.uid, và request.resource.data.promotedBy == null.
-      // Hoặc Admin tạo trước hồ sơ khi import Excel (role == 'student', uid == null, promotedBy == null).
       allow create: if isActvnUser()
         && isValidStudentCode(studentCode)
         && isValidUser(incoming())
@@ -188,12 +213,6 @@ service cloud.firestore {
           )
         );
 
-      // Action-Based Update:
-      // Action 1: Khi sinh viên liên kết lần đầu vào hồ sơ đã có sẵn từ Excel (update):
-      // chỉ cho phép sinh viên cập nhật đúng document của mình khi resource.data.uid == null,
-      // request.resource.data.uid == request.auth.uid, và bắt buộc giữ nguyên role (request.resource.data.role == resource.data.role).
-      // Action 2: Admin cập nhật fullName/className khi import Excel (không ghi đè uid hay role).
-      // Action 3: Admin bổ nhiệm hoặc thu hồi quyền Admin của tài khoản khác (chặn tự gỡ quyền chính mình).
       allow update: if isActvnUser()
         && isValidStudentCode(studentCode)
         && isValidUser(incoming())
@@ -251,7 +270,11 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'semesterId', 'eventDate', 'points', 'description',
-              'status', 'isCheckInOpen', 'isCheckOutOpen',
+              'status',
+              'isRegistrationOpen', 'registrationStartAt', 'registrationEndAt',
+              'isCheckInOpen', 'isCheckOutOpen',
+              'checkInStartAt', 'checkInEndAt', 'checkInDurationMinutes',
+              'checkOutStartAt', 'checkOutEndAt', 'checkOutDurationMinutes',
               'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt'
             ])
             && isAdmin()
@@ -275,6 +298,8 @@ service cloud.firestore {
       allow list: if isActvnUser()
         && (isAdmin() || existing().studentCode == ownStudentCode());
 
+      // Sinh viên đăng ký (create): chỉ được tạo bản ghi {eventId}_{ownStudentCode}
+      // với status == 'registered' và earnedPoints == 0 khi đã xác thực @actvn.edu.vn
       allow create: if isActvnUser()
         && isValidId(participationId)
         && isValidParticipation(incoming())
@@ -288,15 +313,28 @@ service cloud.firestore {
           || (
             isOwnStudentCode(incoming().studentCode)
             && incoming().source == 'web_checkin'
-            && (incoming().status == 'registered' || incoming().status == 'pending_review')
+            && incoming().status == 'registered'
+            && ('earnedPoints' in incoming() && incoming().earnedPoints == 0)
+            && (!('attendanceLevel' in incoming()) || incoming().attendanceLevel == null || incoming().attendanceLevel == 'none')
+            && (!('checkInStatus' in incoming()) || incoming().checkInStatus == null || incoming().checkInStatus == 'none')
+            && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus == null || incoming().checkOutStatus == 'none')
+            && incoming().checkInPhotoPath == null
+            && incoming().checkInAt == null
+            && incoming().checkOutPhotoPath == null
+            && incoming().checkOutAt == null
             && incoming().reviewedBy == null
             && incoming().reviewedAt == null
           )
         );
 
+      // Sinh viên nộp/gửi lại ảnh Check-in hoặc Check-out (update):
+      // - Chỉ được update khi bản ghi đăng ký đã tồn tại trước đó (resource != null).
+      // - Chỉ được cập nhật các trường ảnh/thời gian/trạng thái mốc ('pending_review') và status ('pending_review' hoặc 'registered').
+      // - Cấm tuyệt đối sinh viên tự sửa earnedPoints, attendanceLevel, reviewedBy hoặc tự đặt trạng thái 'approved'.
       allow update: if isActvnUser()
         && isValidId(participationId)
         && isValidParticipation(incoming())
+        && resource != null
         && incoming().eventId == existing().eventId
         && incoming().studentCode == existing().studentCode
         && (
@@ -305,17 +343,31 @@ service cloud.firestore {
             && incoming().reviewedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'semesterId', 'fullName', 'className', 'note', 'source',
-              'status', 'reviewedBy', 'reviewedAt'
+              'status', 'registeredAt',
+              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
+              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus',
+              'attendanceLevel', 'earnedPoints',
+              'reviewedBy', 'reviewedAt'
             ])
           )
           || (
             isOwnStudentCode(existing().studentCode)
-            && existing().status != 'approved'
+            && incoming().status != 'approved'
             && (incoming().status == 'registered' || incoming().status == 'pending_review')
+            && (!('checkInStatus' in incoming()) || incoming().checkInStatus != 'approved')
+            && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus != 'approved')
+            && (
+              (!('checkInStatus' in incoming()) || !('checkInStatus' in existing()) || incoming().checkInStatus == existing().checkInStatus || incoming().checkInStatus == 'pending_review')
+              && (!('checkOutStatus' in incoming()) || !('checkOutStatus' in existing()) || incoming().checkOutStatus == existing().checkOutStatus || incoming().checkOutStatus == 'pending_review')
+            )
+            && (!('earnedPoints' in incoming()) || ('earnedPoints' in existing() && incoming().earnedPoints == existing().earnedPoints) || (!('earnedPoints' in existing()) && incoming().earnedPoints == 0))
+            && (!('attendanceLevel' in incoming()) || ('attendanceLevel' in existing() && incoming().attendanceLevel == existing().attendanceLevel) || (!('attendanceLevel' in existing()) && (incoming().attendanceLevel == null || incoming().attendanceLevel == 'none')))
             && incoming().reviewedBy == existing().reviewedBy
             && incoming().reviewedAt == existing().reviewedAt
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt'
+              'status', 'note',
+              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
+              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus'
             ])
           )
         );
