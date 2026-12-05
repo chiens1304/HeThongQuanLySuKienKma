@@ -314,9 +314,6 @@ export const AdminSemestersEvents: React.FC<Props> = ({
             <h2 className="text-base font-bold text-slate-900">
               Danh sách sự kiện ({activeSemester?.name || 'Tất cả'})
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Quản lý điểm rèn luyện riêng cho từng sự kiện, import danh sách và chốt dữ liệu.
-            </p>
           </div>
           <span className="text-xs font-mono tabular-nums text-slate-500">
             {filteredEvents.length} sự kiện
@@ -325,11 +322,8 @@ export const AdminSemestersEvents: React.FC<Props> = ({
 
         {filteredEvents.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="text-sm font-semibold text-slate-800">
+            <p className="text-sm font-semibold text-slate-800 mb-4">
               Chưa có sự kiện nào trong học kỳ này
-            </p>
-            <p className="text-xs text-slate-500 mt-1 mb-4">
-              Bấm nút "Tạo sự kiện mới" để bắt đầu thêm sự kiện và gán điểm rèn luyện.
             </p>
             <button
               type="button"

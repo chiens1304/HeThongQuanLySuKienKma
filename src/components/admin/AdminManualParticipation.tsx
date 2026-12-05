@@ -181,9 +181,6 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
             <h2 className="text-base font-bold text-slate-900">
               Cập nhật tham gia thủ công theo sự kiện
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tìm sinh viên theo Lớp hoặc Mã sinh viên để tick thêm/gỡ trạng thái tham gia lẻ (<span className="font-mono">source: 'manual'</span>) kèm ghi chú.
-            </p>
           </div>
           {selectedEvent && (
             <div className="text-xs font-mono tabular-nums text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 shrink-0">
@@ -276,9 +273,6 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
           <h3 className="text-sm font-bold text-slate-900">
             Danh sách sinh viên ({filteredStudents.length})
           </h3>
-          <span className="text-xs text-slate-500">
-            Tick để ghi nhận tham gia hoặc gỡ bỏ
-          </span>
         </div>
 
         <div className="overflow-x-auto">
@@ -393,7 +387,7 @@ export const AdminManualParticipation: React.FC<Props> = ({ preselectedEventId }
         <div className="flex items-center gap-2 mb-3">
           <UserPlus className="w-4 h-4 text-slate-700" />
           <h3 className="text-sm font-bold text-slate-900">
-            Bổ sung nhanh sinh viên mới vào sự kiện (nếu chưa có trong danh sách lớp)
+            Bổ sung nhanh sinh viên mới
           </h3>
         </div>
 

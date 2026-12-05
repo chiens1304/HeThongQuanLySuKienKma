@@ -8,7 +8,6 @@ import {
   KeyRound,
   LogIn,
   Mail,
-  ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -164,9 +163,11 @@ export const LoginView: React.FC = () => {
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4 sm:p-8">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between py-2">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-sm tracking-tight">
-            KMA
-          </div>
+          <img
+            src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+            alt="Logo Học viện Kỹ thuật Mật mã"
+            className="w-11 h-11 object-contain shrink-0"
+          />
           <div>
             <div className="text-sm font-bold text-slate-900 tracking-tight">
               Học viện Kỹ thuật Mật mã
@@ -183,16 +184,17 @@ export const LoginView: React.FC = () => {
           {/* MÀN HÌNH 1: ĐĂNG NHẬP */}
           {mode === 'login' && (
             <>
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-900 flex items-center justify-center mb-5">
-                <ShieldCheck className="w-6 h-6" />
+              <div className="flex justify-center mb-4">
+                <img
+                  src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+                  alt="Logo Học viện Kỹ thuật Mật mã"
+                  className="w-16 h-16 object-contain"
+                />
               </div>
 
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight mb-1.5">
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight text-center mb-6">
                 Đăng nhập hệ thống
               </h1>
-              <p className="text-sm text-slate-600 leading-relaxed mb-6">
-                Sử dụng địa chỉ email do Học viện cấp (<span className="font-mono font-medium text-slate-900">@actvn.edu.vn</span>) và mật khẩu của bạn.
-              </p>
 
               {displayedError && (
                 <div
@@ -317,12 +319,9 @@ export const LoginView: React.FC = () => {
                 </button>
               </div>
 
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-1.5">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-5">
                 Đăng ký tài khoản sinh viên
               </h1>
-              <p className="text-xs text-slate-600 leading-relaxed mb-5">
-                Sau khi đăng ký, hệ thống sẽ gửi đường dẫn kích hoạt tới hộp thư Outlook trường (<span className="font-mono">@actvn.edu.vn</span>) của bạn.
-              </p>
 
               {displayedError && (
                 <div
@@ -500,12 +499,9 @@ export const LoginView: React.FC = () => {
                 <KeyRound className="w-6 h-6" />
               </div>
 
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-1.5">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-5">
                 Khôi phục mật khẩu
               </h1>
-              <p className="text-xs text-slate-600 leading-relaxed mb-5">
-                Nhập địa chỉ email trường (<span className="font-mono">@actvn.edu.vn</span>) để nhận đường dẫn đặt lại mật khẩu qua hộp thư Outlook của Học viện.
-              </p>
 
               {displayedError && (
                 <div

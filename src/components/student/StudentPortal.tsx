@@ -202,9 +202,11 @@ export const StudentPortal: React.FC = () => {
       {/* Sticky Top App Bar */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
-            KMA
-          </div>
+          <img
+            src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+            alt="Logo Học viện Kỹ thuật Mật mã"
+            className="w-8 h-8 object-contain shrink-0"
+          />
           <div className="truncate">
             <span className="text-sm font-bold text-slate-900 tracking-tight">
               Cổng Sinh viên ACTVN
@@ -289,9 +291,6 @@ export const StudentPortal: React.FC = () => {
                 <Calendar className="w-8 h-8 text-slate-400 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-800">
                   Không có sự kiện nào phù hợp
-                </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Hãy thử chuyển sang bộ lọc trạng thái hoặc học kỳ khác.
                 </p>
               </div>
             ) : (
@@ -401,9 +400,6 @@ export const StudentPortal: React.FC = () => {
                   <Award className="w-8 h-8 text-slate-400 mx-auto mb-2" />
                   <p className="text-sm font-semibold text-slate-800">
                     Chưa có điểm sự kiện nào trong học kỳ này
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Điểm chỉ được cộng sau khi Ban tổ chức chốt và duyệt danh sách tham gia.
                   </p>
                 </div>
               ) : (
@@ -721,10 +717,10 @@ export const StudentPortal: React.FC = () => {
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
                       <QrCode className="w-4 h-4 text-slate-700" />
-                      <span>Cổng điểm danh trực tuyến (Giai đoạn 2)</span>
+                      <span>Cổng điểm danh trực tuyến</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      Trạng thái cổng Check-in:{' '}
+                      Check-in:{' '}
                       <span className="font-semibold text-slate-900">
                         {selectedEvent.isCheckInOpen ? 'Đang mở' : 'Chưa mở'}
                       </span>{' '}
@@ -732,9 +728,6 @@ export const StudentPortal: React.FC = () => {
                       <span className="font-semibold text-slate-900">
                         {selectedEvent.isCheckOutOpen ? 'Đang mở' : 'Chưa mở'}
                       </span>
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Vui lòng theo dõi lịch tổ chức và có mặt đúng giờ để Ban tổ chức điểm danh.
                     </p>
                   </div>
                 );

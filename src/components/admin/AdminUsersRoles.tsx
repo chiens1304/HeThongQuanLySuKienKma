@@ -163,9 +163,6 @@ export const AdminUsersRoles: React.FC = () => {
             <h2 className="text-base font-bold text-slate-900">
               Quản lý Sinh viên, Lớp & Phân quyền Admin
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tra cứu hồ sơ điểm rèn luyện từng sinh viên và bổ nhiệm hoặc thu hồi quyền quản trị viên hệ thống.
-            </p>
           </div>
           <div className="text-xs font-mono tabular-nums text-slate-600">
             Tổng số hồ sơ: <strong className="text-slate-900">{users.length}</strong> · Admin:{' '}

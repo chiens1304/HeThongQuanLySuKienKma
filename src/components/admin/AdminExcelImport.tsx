@@ -188,12 +188,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
             <h2 className="text-base font-bold text-slate-900">
               Import danh sách tham gia từ Excel (.xlsx / .xls)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tự động bỏ qua dòng tiêu đề tên sự kiện phía trên, định vị cột{' '}
-              <span className="font-mono font-semibold text-slate-700">Mã sinh viên</span> và chỉ ghi nhận trạng thái{' '}
-              <span className="font-mono font-semibold text-emerald-700">approved</span> cho sinh viên có cột{' '}
-              <span className="font-mono font-semibold text-slate-700">Có mặt = "X"</span>.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -366,9 +360,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                 <div className="text-xl font-bold font-mono tabular-nums text-emerald-900 mt-0.5">
                   {previewStats.validAttended.length} dòng
                 </div>
-                <div className="text-[11px] text-emerald-700 mt-0.5">
-                  Sẽ lưu trạng thái approved
-                </div>
               </div>
 
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -377,9 +368,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                 </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
                   {previewStats.validAbsent.length} dòng
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Tự động bỏ qua khi lưu
                 </div>
               </div>
 
@@ -390,9 +378,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                 <div className="text-xl font-bold font-mono tabular-nums text-red-900 mt-0.5">
                   {previewStats.errors.length} dòng
                 </div>
-                <div className="text-[11px] text-red-700 mt-0.5">
-                  Cần loại bỏ trước khi lưu
-                </div>
               </div>
 
               <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3">
@@ -401,9 +386,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
                 </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-amber-900 mt-0.5">
                   {previewStats.duplicates.length} dòng
-                </div>
-                <div className="text-[11px] text-amber-700 mt-0.5">
-                  Đã đánh dấu trong danh sách lỗi
                 </div>
               </div>
             </div>
@@ -495,9 +477,6 @@ export const AdminExcelImport: React.FC<Props> = ({ preselectedEventId }) => {
           <FileSpreadsheet className="w-10 h-10 text-slate-400 mx-auto mb-3" />
           <p className="text-sm font-bold text-slate-800">
             Chưa có file Excel nào được tải lên
-          </p>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto leading-relaxed">
-            Chọn một sự kiện ở phía trên và tải lên file <span className="font-mono">.xlsx</span> có chứa 6 cột (<span className="font-mono">STT, Mã sinh viên, Họ và tên, Lớp, Có mặt, Ghi chú</span>), hoặc bấm <strong>"Xem thử dữ liệu mẫu"</strong> để kiểm tra quy trình Preview.
           </p>
         </div>
       )}

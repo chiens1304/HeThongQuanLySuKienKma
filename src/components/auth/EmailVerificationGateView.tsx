@@ -3,7 +3,6 @@ import {
   AlertCircle,
   CheckCircle2,
   LogOut,
-  MailCheck,
   RefreshCw,
   Send,
 } from 'lucide-react';
@@ -77,9 +76,11 @@ export const EmailVerificationGateView: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center p-4 sm:p-6">
       <div className="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-        <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-5">
-          <MailCheck className="w-6 h-6" />
-        </div>
+        <img
+          src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+          alt="Logo Học viện Kỹ thuật Mật mã"
+          className="w-14 h-14 object-contain mb-4"
+        />
 
         <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-2">
           {unverifiedGateUser.isInvalidDomain

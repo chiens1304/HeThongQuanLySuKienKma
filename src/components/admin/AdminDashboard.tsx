@@ -25,31 +25,26 @@ export const AdminDashboard: React.FC = () => {
   const navItems: {
     id: AdminSection;
     label: string;
-    description: string;
     icon: React.ReactNode;
   }[] = [
     {
       id: 'events',
       label: 'Học kỳ & Sự kiện',
-      description: 'Quản lý học kỳ, tạo sự kiện và chốt điểm',
       icon: <Calendar className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'excel',
       label: 'Import Excel',
-      description: 'Tải lên file điểm danh 6 cột & xem trước',
       icon: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'manual',
       label: 'Cập nhật thủ công',
-      description: 'Điểm danh lẻ theo lớp & mã sinh viên',
       icon: <UserCheck className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'users',
       label: 'Sinh viên & Phân quyền',
-      description: 'Quản lý lớp, tra cứu hồ sơ & bổ nhiệm Admin',
       icon: <Users className="w-4 h-4 shrink-0" />,
     },
   ];
@@ -67,20 +62,19 @@ export const AdminDashboard: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {/* Thanh Sidebar bên trái gồm 4 mục */}
-      <aside className="w-full lg:w-68 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 shrink-0 flex flex-col justify-between">
+      <aside className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 shrink-0 flex flex-col justify-between">
         <div>
           {/* Brand Header */}
           <div className="p-5 border-b border-slate-100 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-xs tracking-tight shrink-0">
-                KMA
-              </div>
+              <img
+                src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+                alt="Logo Học viện Kỹ thuật Mật mã"
+                className="w-10 h-10 object-contain shrink-0"
+              />
               <div>
                 <div className="text-sm font-bold text-slate-900 tracking-tight">
                   ACTVN Quản trị
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Sự kiện & Điểm rèn luyện
                 </div>
               </div>
             </div>
@@ -95,7 +89,7 @@ export const AdminDashboard: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveSection(item.id)}
-                  className={`w-full text-left px-3.5 py-3 rounded-xl flex items-center gap-3 transition-colors cursor-pointer ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-3 transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-slate-900 text-white font-semibold'
                       : 'text-slate-700 hover:bg-slate-100 font-medium'
@@ -104,13 +98,6 @@ export const AdminDashboard: React.FC = () => {
                   {item.icon}
                   <div className="min-w-0">
                     <div className="text-xs leading-tight truncate">{item.label}</div>
-                    <div
-                      className={`text-[11px] truncate mt-0.5 ${
-                        isActive ? 'text-slate-300' : 'text-slate-400'
-                      }`}
-                    >
-                      {item.description}
-                    </div>
                   </div>
                 </button>
               );

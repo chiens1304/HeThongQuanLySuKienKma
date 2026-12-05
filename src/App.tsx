@@ -25,9 +25,11 @@ const AppRouter: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-center space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-xs mx-auto">
-            KMA
-          </div>
+          <img
+            src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+            alt="Logo Học viện Kỹ thuật Mật mã"
+            className="w-14 h-14 object-contain mx-auto"
+          />
           <p className="text-xs font-medium text-slate-500">
             Đang kết nối hệ thống ACTVN...
           </p>

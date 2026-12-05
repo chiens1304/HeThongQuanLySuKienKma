@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, LogOut, UserCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, LogOut } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
 export const OnboardingView: React.FC = () => {
@@ -40,16 +40,15 @@ export const OnboardingView: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center p-4 sm:p-6">
       <div className="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-        <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-5">
-          <UserCheck className="w-6 h-6" />
-        </div>
+        <img
+          src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+          alt="Logo Học viện Kỹ thuật Mật mã"
+          className="w-14 h-14 object-contain mb-4"
+        />
 
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-2">
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-5">
           Hoàn tất hồ sơ sinh viên lần đầu
         </h1>
-        <p className="text-sm text-slate-600 leading-relaxed mb-6">
-          Vui lòng xác nhận Họ và tên cùng Lớp niên chế để kích hoạt tài khoản tra cứu điểm rèn luyện.
-        </p>
 
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-6 space-y-2 text-xs">
           <div className="flex items-center justify-between">
