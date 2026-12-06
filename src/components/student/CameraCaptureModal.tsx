@@ -30,14 +30,14 @@ interface Props {
 }
 
 /**
- * Nén ảnh trên Canvas sang image/jpeg với mục tiêu ~100–200 KB (bắt buộc < 500 KB)
+ * Nén ảnh trên Canvas sang image/jpeg với mức chất lượng rõ nét khoảng ~200–300 KB (tối đa < 500 KB)
  */
 async function compressCanvasToJpeg(
   canvas: HTMLCanvasElement
 ): Promise<{ blob: Blob; dataUrl: string }> {
-  const MAX_BYTES = 480 * 1024; // < 500 KB
-  const TARGET_HIGH_BYTES = 220 * 1024;
-  const qualities = [0.82, 0.72, 0.62, 0.52, 0.42];
+  const MAX_BYTES = 490 * 1024; // < 500 KB
+  const TARGET_HIGH_BYTES = 300 * 1024; // ~200-300 KB
+  const qualities = [0.88, 0.80, 0.72, 0.62, 0.50];
 
   for (const q of qualities) {
     const dataUrl = canvas.toDataURL('image/jpeg', q);
@@ -52,7 +52,7 @@ async function compressCanvasToJpeg(
     }
   }
 
-  const fallbackUrl = canvas.toDataURL('image/jpeg', 0.4);
+  const fallbackUrl = canvas.toDataURL('image/jpeg', 0.45);
   const res = await fetch(fallbackUrl);
   const fallbackBlob = await res.blob();
   return { blob: fallbackBlob, dataUrl: fallbackUrl };
@@ -171,7 +171,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
 
   /**
    * Vẽ khung hình từ Camera lên HTML5 <canvas>, đóng dấu Watermark sắc nét ở cạnh dưới
-   * và nén JPEG < 500 KB (mục tiêu 100–200 KB)
+   * và nén JPEG < 500 KB (mục tiêu rõ nét 200–300 KB)
    */
   const handleCaptureFrame = async () => {
     setSubmitError(null);
@@ -182,8 +182,8 @@ export const CameraCaptureModal: React.FC<Props> = ({
     const rawW = video.videoWidth || 960;
     const rawH = video.videoHeight || 720;
 
-    // Giới hạn kích thước chiều dài tối đa ~1100px để ảnh sắc nét và dung lượng ~120–180 KB
-    const maxDim = 1100;
+    // Giới hạn kích thước chiều dài tối đa ~1280px để ảnh sắc nét và dung lượng ~200–300 KB
+    const maxDim = 1280;
     const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
     const width = Math.max(480, Math.round(rawW * scale));
     const height = Math.max(360, Math.round(rawH * scale));

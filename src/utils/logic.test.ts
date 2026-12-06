@@ -15,7 +15,13 @@ import {
   evaluateFlexibleWindow,
   computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
+  getOptimizedCloudinaryThumbnailUrl,
 } from './logic';
+import {
+  extractValidBearerToken,
+  generateCloudinaryDestroySignature,
+  isValidActvnCloudinaryPublicId,
+} from '../../api/delete-photo';
 import { EventDoc, ParticipationDoc } from '../types/models';
 
 test('validateAndExtractActvnEmail enforces @actvn.edu.vn with exact Vietnamese message and uppercases studentCode', () => {
@@ -285,3 +291,40 @@ test('parseAttendanceSheetRows skips top title/blank rows and parses 6 required 
   assert.equal(result.errorCount, 2);
   assert.equal(result.duplicateCount, 1);
 });
+
+test('getOptimizedCloudinaryThumbnailUrl inserts w_240,c_limit,q_auto,f_auto into Cloudinary URLs', () => {
+  const rawUrl =
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733456789/actvn_events/evt_1/checkin_CT110159.jpg';
+  const optimized = getOptimizedCloudinaryThumbnailUrl(rawUrl);
+  assert.equal(
+    optimized,
+    'https://res.cloudinary.com/demo-cloud/image/upload/w_240,c_limit,q_auto,f_auto/v1733456789/actvn_events/evt_1/checkin_CT110159.jpg'
+  );
+  // Idempotent when called twice
+  assert.equal(getOptimizedCloudinaryThumbnailUrl(optimized), optimized);
+  // Non-Cloudinary data URLs remain untouched
+  assert.equal(
+    getOptimizedCloudinaryThumbnailUrl('data:image/jpeg;base64,abc123'),
+    'data:image/jpeg;base64,abc123'
+  );
+});
+
+test('Cloudinary delete-photo helpers validate actvn_events/ prefix, Bearer token, and SHA-1 signature', () => {
+  assert.equal(isValidActvnCloudinaryPublicId('actvn_events/evt_ai_sec_2026/checkin_CT110159'), true);
+  assert.equal(isValidActvnCloudinaryPublicId('other_folder/evt_1/photo'), false);
+  assert.equal(isValidActvnCloudinaryPublicId('actvn_events/../secret'), false);
+  assert.equal(isValidActvnCloudinaryPublicId(''), false);
+
+  assert.equal(extractValidBearerToken('Bearer firebase_id_token_sample_12345'), 'firebase_id_token_sample_12345');
+  assert.equal(extractValidBearerToken('Basic abc'), null);
+  assert.equal(extractValidBearerToken(undefined), null);
+
+  const sig = generateCloudinaryDestroySignature(
+    'actvn_events/evt_1/checkin_CT110159',
+    1733456789,
+    'my_api_secret'
+  );
+  assert.equal(sig.length, 40);
+  assert.match(sig, /^[0-9a-f]{40}$/);
+});
+

@@ -40,6 +40,7 @@ import {
   evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
+  getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   isValidStudentCodeFormat,
   normalizeStudentCode,
@@ -1277,8 +1278,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
                                 >
                                   <img
-                                    src={p.checkInPhotoUrl}
+                                    src={getOptimizedCloudinaryThumbnailUrl(p.checkInPhotoUrl)}
                                     alt={`Ảnh Check-in của ${p.studentCode}`}
+                                    loading="lazy"
                                     className="w-full h-full object-cover"
                                   />
                                   <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
@@ -1356,8 +1358,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
                                 >
                                   <img
-                                    src={p.checkOutPhotoUrl}
+                                    src={getOptimizedCloudinaryThumbnailUrl(p.checkOutPhotoUrl)}
                                     alt={`Ảnh Check-out của ${p.studentCode}`}
+                                    loading="lazy"
                                     className="w-full h-full object-cover"
                                   />
                                   <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
@@ -1619,7 +1622,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   className="h-10 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <XCircle className="w-4 h-4" />
-                  <span>Từ chối & Xóa ảnh khỏi Storage</span>
+                  <span>Từ chối & Xóa ảnh khỏi Cloudinary</span>
                 </button>
 
                 <button

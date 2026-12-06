@@ -250,13 +250,18 @@
         },
         "checkInPhotoPath": {
           "type": "string",
-          "description": "Đường dẫn ảnh check-in trên Firebase Storage",
+          "description": "Đường dẫn hoặc định danh ảnh check-in",
           "maxLength": 300
         },
         "checkInPhotoUrl": {
           "type": "string",
-          "description": "URL tải ảnh check-in từ Firebase Storage",
+          "description": "URL tải ảnh check-in từ Cloudinary",
           "maxLength": 2000
+        },
+        "checkInPhotoPublicId": {
+          "type": "string",
+          "description": "Cloudinary public_id của ảnh check-in (ví dụ: actvn_events/...)",
+          "maxLength": 500
         },
         "checkInAt": {
           "type": "string",
@@ -270,13 +275,18 @@
         },
         "checkOutPhotoPath": {
           "type": "string",
-          "description": "Đường dẫn ảnh check-out trên Firebase Storage",
+          "description": "Đường dẫn hoặc định danh ảnh check-out",
           "maxLength": 300
         },
         "checkOutPhotoUrl": {
           "type": "string",
-          "description": "URL tải ảnh check-out từ Firebase Storage",
+          "description": "URL tải ảnh check-out từ Cloudinary",
           "maxLength": 2000
+        },
+        "checkOutPhotoPublicId": {
+          "type": "string",
+          "description": "Cloudinary public_id của ảnh check-out (ví dụ: actvn_events/...)",
+          "maxLength": 500
         },
         "checkOutAt": {
           "type": "string",

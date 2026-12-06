@@ -27,8 +27,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { auth, db, handleFirestoreError, OperationType, storage } from '../firebase/config';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase/config';
 import {
   AttendanceLevel,
   EventDoc,
@@ -522,7 +521,8 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     source: 'web_checkin',
     status: 'pending_review',
     registeredAt: new Date('2026-12-04T09:30:00Z'),
-    checkInPhotoPath: 'events/evt_ai_sec_2026/CT110159/checkin.jpg',
+    checkInPhotoPath: 'actvn_events/evt_ai_sec_2026/checkin_CT110159',
+    checkInPhotoPublicId: 'actvn_events/evt_ai_sec_2026/checkin_CT110159',
     checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
       'Trần Hoàng Bảo',
       'CT110159',
@@ -532,7 +532,8 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     ),
     checkInAt: new Date('2026-12-06T08:05:12Z'),
     checkInStatus: 'pending_review',
-    checkOutPhotoPath: 'events/evt_ai_sec_2026/CT110159/checkout.jpg',
+    checkOutPhotoPath: 'actvn_events/evt_ai_sec_2026/checkout_CT110159',
+    checkOutPhotoPublicId: 'actvn_events/evt_ai_sec_2026/checkout_CT110159',
     checkOutPhotoUrl: makeDemoWatermarkSvgDataUrl(
       'Trần Hoàng Bảo',
       'CT110159',
@@ -558,7 +559,8 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     source: 'web_checkin',
     status: 'approved',
     registeredAt: new Date('2026-12-04T14:20:00Z'),
-    checkInPhotoPath: 'events/evt_ai_sec_2026/AT190204/checkin.jpg',
+    checkInPhotoPath: 'actvn_events/evt_ai_sec_2026/checkin_AT190204',
+    checkInPhotoPublicId: 'actvn_events/evt_ai_sec_2026/checkin_AT190204',
     checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
       'Lê Thu Hà',
       'AT190204',
@@ -569,6 +571,7 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     checkInAt: new Date('2026-12-06T08:02:19Z'),
     checkInStatus: 'approved',
     checkOutPhotoPath: null,
+    checkOutPhotoPublicId: null,
     checkOutPhotoUrl: null,
     checkOutAt: null,
     checkOutStatus: 'none',
@@ -1994,10 +1997,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           registeredAt: now,
           checkInPhotoPath: null,
           checkInPhotoUrl: null,
+          checkInPhotoPublicId: null,
           checkInAt: null,
           checkInStatus: 'none',
           checkOutPhotoPath: null,
           checkOutPhotoUrl: null,
+          checkOutPhotoPublicId: null,
           checkOutAt: null,
           checkOutStatus: 'none',
           attendanceLevel: 'none',
@@ -2023,10 +2028,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         registeredAt: serverTimestamp(),
         checkInPhotoPath: null,
         checkInPhotoUrl: null,
+        checkInPhotoPublicId: null,
         checkInAt: null,
         checkInStatus: 'none',
         checkOutPhotoPath: null,
         checkOutPhotoUrl: null,
+        checkOutPhotoPublicId: null,
         checkOutAt: null,
         checkOutStatus: 'none',
         attendanceLevel: 'none',
@@ -2040,7 +2047,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Sinh viên chụp ảnh trực tiếp (có Watermark & nén < 500KB) và nộp lên Firebase Storage + cập nhật Firestore (PHẦN 1.2 & 1.3)
+   * Gọi Vercel Serverless Function POST /api/delete-photo kèm Firebase ID Token
+   * để xóa vĩnh viễn ảnh trên Cloudinary theo publicId
+   */
+  const deleteCloudinaryPhotoByPublicId = async (publicId: string | null | undefined) => {
+    if (!publicId || typeof publicId !== 'string') return;
+    const cleanPublicId = publicId.trim();
+    if (!cleanPublicId.startsWith('actvn_events/')) return;
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) return;
+      await fetch('/api/delete-photo', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ publicId: cleanPublicId }),
+      });
+    } catch {
+      // Bỏ qua lỗi mạng hoặc nếu ảnh đã xóa trước đó
+    }
+  };
+
+  /**
+   * Sinh viên chụp ảnh trực tiếp (có Watermark & nén ~200–300KB, < 500KB)
+   * và upload lên Cloudinary (Unsigned Upload) + cập nhật Firestore (PHẦN 1)
    */
   const submitStudentMilestonePhoto = async (params: {
     eventId: string;
@@ -2087,12 +2119,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     }
 
-    // Đường dẫn cố định trên Firebase Storage để khi gửi lại sẽ ghi đè trực tiếp, không tạo ảnh rác
-    const fileName = params.milestone === 'checkin' ? 'checkin.jpg' : 'checkout.jpg';
-    const fixedStoragePath = `events/${params.eventId}/${code}/${fileName}`;
+    // Ghi nhận public_id cũ nếu sinh viên đang chụp & gửi lại ảnh mới
+    const previousPublicId =
+      params.milestone === 'checkin'
+        ? existingPart.checkInPhotoPublicId || existingPart.checkInPhotoPath
+        : existingPart.checkOutPhotoPublicId || existingPart.checkOutPhotoPath;
 
     if (isDemoMode) {
       const now = new Date();
+      const demoPublicId = `actvn_events/${params.eventId}/${params.milestone}_${code}_${now.getTime()}`;
       setParticipations((prev) =>
         prev.map((p) => {
           if (p.id !== partId) return p;
@@ -2101,7 +2136,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...p,
               status: 'pending_review',
               note: 'Đã nộp ảnh Check-in trực tuyến',
-              checkInPhotoPath: fixedStoragePath,
+              checkInPhotoPath: demoPublicId,
+              checkInPhotoPublicId: demoPublicId,
               checkInPhotoUrl: params.dataUrl,
               checkInAt: now,
               checkInStatus: 'pending_review',
@@ -2111,7 +2147,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...p,
             status: 'pending_review',
             note: 'Đã nộp ảnh Check-out trực tuyến',
-            checkOutPhotoPath: fixedStoragePath,
+            checkOutPhotoPath: demoPublicId,
+            checkOutPhotoPublicId: demoPublicId,
             checkOutPhotoUrl: params.dataUrl,
             checkOutAt: now,
             checkOutStatus: 'pending_review',
@@ -2121,17 +2158,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    let downloadUrl = '';
+    const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
+    const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
+
+    if (!cloudName || !uploadPreset) {
+      throw new Error(
+        'Chưa cấu hình biến môi trường Cloudinary (VITE_CLOUDINARY_CLOUD_NAME, VITE_CLOUDINARY_UPLOAD_PRESET).'
+      );
+    }
+
+    let secureUrl = '';
+    let publicId = '';
     try {
-      const storageRef = ref(storage, fixedStoragePath);
-      await uploadBytes(storageRef, params.blob, {
-        contentType: 'image/jpeg',
-      });
-      downloadUrl = await getDownloadURL(storageRef);
-    } catch (storageErr: unknown) {
+      const formData = new FormData();
+      formData.append('file', params.blob, `${params.milestone}_${code}.jpg`);
+      formData.append('upload_preset', uploadPreset);
+      formData.append('folder', 'actvn_events/' + params.eventId);
+
+      const uploadResponse = await fetch(
+        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+
+      const uploadData = (await uploadResponse.json().catch(() => ({}))) as {
+        secure_url?: string;
+        public_id?: string;
+        error?: { message?: string };
+      };
+
+      if (!uploadResponse.ok || !uploadData.secure_url || !uploadData.public_id) {
+        throw new Error(
+          uploadData.error?.message || 'Cloudinary không trả về secure_url và public_id.'
+        );
+      }
+
+      secureUrl = uploadData.secure_url;
+      publicId = uploadData.public_id;
+    } catch (uploadErr: unknown) {
       const rawMsg =
-        storageErr instanceof Error ? storageErr.message : String(storageErr || '');
-      throw new Error(`Không thể tải ảnh lên Firebase Storage: ${rawMsg}`);
+        uploadErr instanceof Error ? uploadErr.message : String(uploadErr || '');
+      throw new Error(`Không thể tải ảnh lên Cloudinary: ${rawMsg}`);
+    }
+
+    // Nếu sinh viên đang gửi lại ảnh mới (trước đó đã có public_id cũ),
+    // sau khi upload ảnh mới thành công thì gọi ngầm /api/delete-photo để xóa ảnh cũ trên Cloudinary tránh rác dữ liệu
+    if (previousPublicId && previousPublicId !== publicId) {
+      void deleteCloudinaryPhotoByPublicId(previousPublicId);
     }
 
     try {
@@ -2139,8 +2214,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await updateDoc(doc(db, 'participations', partId), {
           status: 'pending_review',
           note: 'Đã nộp ảnh Check-in trực tuyến',
-          checkInPhotoPath: fixedStoragePath,
-          checkInPhotoUrl: downloadUrl.slice(0, 2000),
+          checkInPhotoPath: publicId.slice(0, 300),
+          checkInPhotoPublicId: publicId.slice(0, 500),
+          checkInPhotoUrl: secureUrl.slice(0, 2000),
           checkInAt: serverTimestamp(),
           checkInStatus: 'pending_review',
         });
@@ -2148,8 +2224,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await updateDoc(doc(db, 'participations', partId), {
           status: 'pending_review',
           note: 'Đã nộp ảnh Check-out trực tuyến',
-          checkOutPhotoPath: fixedStoragePath,
-          checkOutPhotoUrl: downloadUrl.slice(0, 2000),
+          checkOutPhotoPath: publicId.slice(0, 300),
+          checkOutPhotoPublicId: publicId.slice(0, 500),
+          checkOutPhotoUrl: secureUrl.slice(0, 2000),
           checkOutAt: serverTimestamp(),
           checkOutStatus: 'pending_review',
         });
@@ -2160,10 +2237,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Admin Duyệt hoặc Từ chối từng mốc ảnh Check-in / Check-out (PHẦN 3.4 & PHẦN 4.1)
-   * - Khi Từ chối: tự động gọi deleteObject(ref(storage, photoPath)) bọc trong try/catch,
-   *   xóa đường dẫn/URL ảnh về null, đặt trạng thái mốc đó thành 'rejected' (giữ nguyên mốc còn lại),
-   *   và tính lại attendanceLevel + earnedPoints (số thập phân).
+   * Admin Duyệt hoặc Từ chối từng mốc ảnh Check-in / Check-out
+   * - Khi Từ chối: lấy idToken = await auth.currentUser?.getIdToken(), gọi POST /api/delete-photo
+   *   với publicId tương ứng để xóa vĩnh viễn ảnh lỗi khỏi Cloudinary, đồng thời cập nhật Firestore
+   *   xóa PhotoUrl và PhotoPublicId về null, đổi trạng thái mốc đó thành 'rejected' và tính lại điểm.
    */
   const reviewStudentMilestonePhoto = async (params: {
     eventId: string;
@@ -2194,18 +2271,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextCoStatus: MilestoneReviewStatus =
       params.milestone === 'checkout' ? params.decision : currentCoStatus;
 
-    // Nếu Từ chối -> xóa ngay file ảnh khỏi Firebase Storage
+    // Nếu Từ chối -> gọi POST /api/delete-photo để xóa vĩnh viễn ảnh lỗi khỏi Cloudinary
     if (params.decision === 'rejected' && !isDemoMode) {
-      const pathToDelete =
+      const publicIdToDelete =
         params.milestone === 'checkin'
-          ? existingPart.checkInPhotoPath || `events/${params.eventId}/${code}/checkin.jpg`
-          : existingPart.checkOutPhotoPath || `events/${params.eventId}/${code}/checkout.jpg`;
-      if (pathToDelete) {
-        try {
-          await deleteObject(ref(storage, pathToDelete));
-        } catch {
-          // Bỏ qua nếu ảnh đã bị xóa trước đó
-        }
+          ? existingPart.checkInPhotoPublicId || existingPart.checkInPhotoPath
+          : existingPart.checkOutPhotoPublicId || existingPart.checkOutPhotoPath;
+      if (publicIdToDelete) {
+        await deleteCloudinaryPhotoByPublicId(publicIdToDelete);
       }
     }
 
@@ -2219,6 +2292,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       params.milestone === 'checkin' && params.decision === 'rejected'
         ? null
         : existingPart.checkInPhotoPath;
+    const nextCiPublicId =
+      params.milestone === 'checkin' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkInPhotoPublicId || null;
     const nextCiUrl =
       params.milestone === 'checkin' && params.decision === 'rejected'
         ? null
@@ -2227,6 +2304,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       params.milestone === 'checkout' && params.decision === 'rejected'
         ? null
         : existingPart.checkOutPhotoPath;
+    const nextCoPublicId =
+      params.milestone === 'checkout' && params.decision === 'rejected'
+        ? null
+        : existingPart.checkOutPhotoPublicId || null;
     const nextCoUrl =
       params.milestone === 'checkout' && params.decision === 'rejected'
         ? null
@@ -2241,9 +2322,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...p,
                 status: evaluation.overallStatus,
                 checkInPhotoPath: nextCiPath,
+                checkInPhotoPublicId: nextCiPublicId,
                 checkInPhotoUrl: nextCiUrl,
                 checkInStatus: nextCiStatus,
                 checkOutPhotoPath: nextCoPath,
+                checkOutPhotoPublicId: nextCoPublicId,
                 checkOutPhotoUrl: nextCoUrl,
                 checkOutStatus: nextCoStatus,
                 attendanceLevel: evaluation.attendanceLevel,
@@ -2261,9 +2344,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await updateDoc(doc(db, 'participations', partId), {
         status: evaluation.overallStatus,
         checkInPhotoPath: nextCiPath,
+        checkInPhotoPublicId: nextCiPublicId,
         checkInPhotoUrl: nextCiUrl,
         checkInStatus: nextCiStatus,
         checkOutPhotoPath: nextCoPath,
+        checkOutPhotoPublicId: nextCoPublicId,
         checkOutPhotoUrl: nextCoUrl,
         checkOutStatus: nextCoStatus,
         attendanceLevel: evaluation.attendanceLevel,

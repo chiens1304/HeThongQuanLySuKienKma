@@ -83,11 +83,13 @@ export interface ParticipationDoc {
   // Mốc Check-in
   checkInPhotoPath: string | null;
   checkInPhotoUrl?: string | null;
+  checkInPhotoPublicId?: string | null;
   checkInAt: Timestamp | Date | null;
   checkInStatus?: MilestoneReviewStatus | null;
   // Mốc Check-out
   checkOutPhotoPath: string | null;
   checkOutPhotoUrl?: string | null;
+  checkOutPhotoPublicId?: string | null;
   checkOutAt: Timestamp | Date | null;
   checkOutStatus?: MilestoneReviewStatus | null;
   // Kết quả tham gia & điểm rèn luyện (hỗ trợ số thập phân 0.5, 1.5, 2.5...)

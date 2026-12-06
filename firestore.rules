@@ -131,8 +131,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
           'note', 'source', 'status', 'registeredAt',
-          'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
-          'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus',
+          'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
+          'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
           'attendanceLevel', 'earnedPoints',
           'reviewedBy', 'reviewedAt'
         ])
@@ -147,10 +147,12 @@ service cloud.firestore {
         && (!('registeredAt' in data) || data.registeredAt == null || data.registeredAt is timestamp)
         && (data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 300))
         && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || (data.checkInPhotoUrl is string && data.checkInPhotoUrl.size() <= 2000))
+        && (!('checkInPhotoPublicId' in data) || data.checkInPhotoPublicId == null || (data.checkInPhotoPublicId is string && data.checkInPhotoPublicId.size() <= 500))
         && (data.checkInAt == null || data.checkInAt is timestamp)
         && (!('checkInStatus' in data) || isValidMilestoneStatus(data.checkInStatus))
         && (data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 300))
         && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || (data.checkOutPhotoUrl is string && data.checkOutPhotoUrl.size() <= 2000))
+        && (!('checkOutPhotoPublicId' in data) || data.checkOutPhotoPublicId == null || (data.checkOutPhotoPublicId is string && data.checkOutPhotoPublicId.size() <= 500))
         && (data.checkOutAt == null || data.checkOutAt is timestamp)
         && (!('checkOutStatus' in data) || isValidMilestoneStatus(data.checkOutStatus))
         && (!('attendanceLevel' in data) || isValidAttendanceLevel(data.attendanceLevel))
@@ -319,8 +321,10 @@ service cloud.firestore {
             && (!('checkInStatus' in incoming()) || incoming().checkInStatus == null || incoming().checkInStatus == 'none')
             && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus == null || incoming().checkOutStatus == 'none')
             && incoming().checkInPhotoPath == null
+            && (!('checkInPhotoPublicId' in incoming()) || incoming().checkInPhotoPublicId == null)
             && incoming().checkInAt == null
             && incoming().checkOutPhotoPath == null
+            && (!('checkOutPhotoPublicId' in incoming()) || incoming().checkOutPhotoPublicId == null)
             && incoming().checkOutAt == null
             && incoming().reviewedBy == null
             && incoming().reviewedAt == null
@@ -344,8 +348,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'semesterId', 'fullName', 'className', 'note', 'source',
               'status', 'registeredAt',
-              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
-              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus',
+              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
+              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
               'attendanceLevel', 'earnedPoints',
               'reviewedBy', 'reviewedAt'
             ])
@@ -366,8 +370,8 @@ service cloud.firestore {
             && incoming().reviewedAt == existing().reviewedAt
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'note',
-              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInAt', 'checkInStatus',
-              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutAt', 'checkOutStatus'
+              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
+              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus'
             ])
           )
         );

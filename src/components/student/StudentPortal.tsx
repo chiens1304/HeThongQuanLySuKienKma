@@ -26,6 +26,7 @@ import {
   evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
+  getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   toDateObject,
 } from '../../utils/logic';
@@ -1032,8 +1033,9 @@ export const StudentPortal: React.FC = () => {
                               title="Bấm để xem rõ ảnh Check-in đã nộp"
                             >
                               <img
-                                src={myPart.checkInPhotoUrl}
+                                src={getOptimizedCloudinaryThumbnailUrl(myPart.checkInPhotoUrl)}
                                 alt="Ảnh Check-in đã nộp"
+                                loading="lazy"
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                               />
                               <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-semibold text-center py-0.5">
@@ -1140,8 +1142,9 @@ export const StudentPortal: React.FC = () => {
                               title="Bấm để xem rõ ảnh Check-out đã nộp"
                             >
                               <img
-                                src={myPart.checkOutPhotoUrl}
+                                src={getOptimizedCloudinaryThumbnailUrl(myPart.checkOutPhotoUrl)}
                                 alt="Ảnh Check-out đã nộp"
+                                loading="lazy"
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                               />
                               <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-semibold text-center py-0.5">

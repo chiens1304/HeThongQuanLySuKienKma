@@ -869,3 +869,19 @@ export function parseAttendanceSheetRows(sheetRows: unknown[][]): ExcelParseResu
     fatalError: null,
   };
 }
+
+/**
+ * Chuyển đổi URL ảnh Cloudinary sang URL ảnh thu nhỏ tối ưu băng thông cho bảng Admin:
+ * thay '/upload/' thành '/upload/w_240,c_limit,q_auto,f_auto/'
+ */
+export function getOptimizedCloudinaryThumbnailUrl(
+  url: string | null | undefined
+): string {
+  if (!url) return '';
+  if (url.includes('/upload/w_240,c_limit,q_auto,f_auto/')) return url;
+  if (url.includes('/upload/')) {
+    return url.replace('/upload/', '/upload/w_240,c_limit,q_auto,f_auto/');
+  }
+  return url;
+}
+
