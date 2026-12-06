@@ -251,17 +251,20 @@
         "checkInPhotoPath": {
           "type": "string",
           "description": "Đường dẫn hoặc định danh ảnh check-in",
-          "maxLength": 300
+          "maxLength": 500,
+          "pattern": "^actvn_events/[a-zA-Z0-9_\\-/]+$"
         },
         "checkInPhotoUrl": {
           "type": "string",
           "description": "URL tải ảnh check-in từ Cloudinary",
-          "maxLength": 2000
+          "maxLength": 2000,
+          "pattern": "^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/image/upload/.*"
         },
         "checkInPhotoPublicId": {
           "type": "string",
           "description": "Cloudinary public_id của ảnh check-in (ví dụ: actvn_events/...)",
-          "maxLength": 500
+          "maxLength": 500,
+          "pattern": "^actvn_events/[a-zA-Z0-9_\\-/]+$"
         },
         "checkInAt": {
           "type": "string",
@@ -276,17 +279,20 @@
         "checkOutPhotoPath": {
           "type": "string",
           "description": "Đường dẫn hoặc định danh ảnh check-out",
-          "maxLength": 300
+          "maxLength": 500,
+          "pattern": "^actvn_events/[a-zA-Z0-9_\\-/]+$"
         },
         "checkOutPhotoUrl": {
           "type": "string",
           "description": "URL tải ảnh check-out từ Cloudinary",
-          "maxLength": 2000
+          "maxLength": 2000,
+          "pattern": "^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/image/upload/.*"
         },
         "checkOutPhotoPublicId": {
           "type": "string",
           "description": "Cloudinary public_id của ảnh check-out (ví dụ: actvn_events/...)",
-          "maxLength": 500
+          "maxLength": 500,
+          "pattern": "^actvn_events/[a-zA-Z0-9_\\-/]+$"
         },
         "checkOutAt": {
           "type": "string",

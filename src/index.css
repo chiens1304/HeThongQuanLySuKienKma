@@ -8,8 +8,8 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #FAF7F5;
+    color: #1C1917;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -23,3 +23,28 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+.bg-scarlet-header {
+  background-image: linear-gradient(135deg, #C81E1E 0%, #EA580C 100%);
+}
+
+.btn-header-glass {
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+}
+
+.btn-header-glass:hover {
+  background-color: rgba(255, 255, 255, 0.26);
+}
+
+.btn-sidebar-glass {
+  background-color: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+}
+
+.btn-sidebar-glass:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+

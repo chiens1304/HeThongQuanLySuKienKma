@@ -315,7 +315,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => startCameraStream(facingMode)}
-                      className="h-9 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-9 px-4 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Thử mở lại Camera</span>
@@ -341,12 +341,12 @@ export const CameraCaptureModal: React.FC<Props> = ({
                       aria-label="Đổi camera trước hoặc sau"
                       className="absolute top-3 right-3 h-9 px-3 rounded-xl bg-black/65 hover:bg-black/80 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs cursor-pointer border border-white/15"
                     >
-                      <SwitchCamera className="w-4 h-4 text-orange-400" />
+                      <SwitchCamera className="w-4 h-4 text-[#FED7AA]" />
                       <span>{facingMode === 'user' ? 'Camera trước' : 'Camera sau'}</span>
                     </button>
 
                     {/* Khung xem trước dòng thông tin sẽ đóng dấu Watermark */}
-                    <div className="absolute bottom-0 inset-x-0 bg-slate-950/80 border-t-2 border-red-600 px-3 py-2 text-center">
+                    <div className="absolute bottom-0 inset-x-0 bg-slate-950/80 border-t-2 border-[#DC2626] px-3 py-2 text-center">
                       <div className="text-[11px] font-mono text-white truncate">
                         {studentName} | {studentCode} | {milestoneLabel}
                       </div>
@@ -406,7 +406,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-11 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl cursor-pointer shrink-0"
+                className="h-11 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl cursor-pointer shrink-0 transition-colors"
               >
                 Hủy
               </button>
@@ -414,7 +414,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
                 type="button"
                 disabled={!cameraReady || Boolean(permissionError)}
                 onClick={handleCaptureFrame}
-                className="flex-1 h-11 bg-red-600 hover:bg-red-700 disabled:bg-slate-700 disabled:text-slate-400 text-white text-sm font-bold rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="flex-1 h-11 bg-[#DC2626] hover:bg-[#B91C1C] disabled:bg-slate-700 disabled:text-slate-400 text-white text-sm font-bold rounded-xl inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
                 <span>Chụp ảnh ngay</span>
@@ -426,7 +426,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleRetake}
-                className="flex-1 h-11 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 h-11 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] disabled:opacity-50 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Chụp lại</span>
@@ -435,7 +435,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleConfirm}
-                className="flex-1 h-11 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs sm:text-sm font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 h-11 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs sm:text-sm font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>{isSubmitting ? 'Đang tải ảnh lên...' : 'Xác nhận gửi'}</span>

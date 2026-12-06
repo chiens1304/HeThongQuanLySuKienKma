@@ -335,14 +335,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
 
   if (!currentEvent) {
     return (
-      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
-        <p className="text-sm font-semibold text-slate-700">
+      <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-8 text-center space-y-4">
+        <p className="text-sm font-semibold text-[#1C1917]">
           Không tìm thấy sự kiện hoặc sự kiện đã bị xóa.
         </p>
         <button
           type="button"
           onClick={onBack}
-          className="h-10 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+          className="h-10 px-4 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Quay lại danh sách sự kiện</span>
@@ -692,28 +692,28 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   return (
     <div className="space-y-5">
       {/* 3.1. THANH TIÊU ĐỀ TRANG TOÀN MÀN HÌNH (HEADER) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            className="h-10 px-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Quay lại</span>
           </button>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-slate-600">{semesterName}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
+              <span className="font-semibold text-[#1C1917]">{semesterName}</span>
               <span>·</span>
               <span className="font-mono">{formatDateVN(currentEvent.eventDate, true)}</span>
               <span>·</span>
-              <span className="font-mono font-bold text-emerald-700">
+              <span className="font-mono font-bold text-[#15803D]">
                 +{formatPoints(currentEvent.points)} điểm rèn luyện
               </span>
             </div>
-            <h2 className="text-lg font-bold text-slate-900 leading-snug mt-0.5 truncate">
+            <h2 className="text-lg font-bold text-[#1C1917] leading-snug mt-0.5 truncate">
               {currentEvent.title}
             </h2>
           </div>
@@ -727,7 +727,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               setManualError(null);
               setShowManualModal(true);
             }}
-            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-10 px-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <UserCheck className="w-4 h-4" />
             <span>Điểm danh thủ công</span>
@@ -739,7 +739,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               setExcelError(null);
               setShowExcelModal(true);
             }}
-            className="h-10 px-3.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-10 px-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>Import Excel</span>
@@ -748,7 +748,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           <button
             type="button"
             onClick={handleExportExcel}
-            className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>Xuất Excel danh sách tham gia</span>
@@ -759,16 +759,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       {bannerMsg && (
         <div
           role="status"
-          className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-emerald-900 font-medium"
+          className="bg-[#DCFCE7] border border-[#BBF7D0] rounded-xl px-4 py-3 flex items-center justify-between text-xs text-[#15803D] font-medium"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
             <span>{bannerMsg}</span>
           </div>
           <button
             type="button"
             onClick={() => setBannerMsg(null)}
-            className="text-emerald-700 hover:text-emerald-950 font-semibold px-2 cursor-pointer"
+            className="text-[#15803D] hover:underline font-semibold px-2 cursor-pointer"
           >
             Đóng
           </button>
@@ -778,16 +778,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       {errorMsg && (
         <div
           role="alert"
-          className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-red-800 font-medium"
+          className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 flex items-center justify-between text-xs text-[#DC2626] font-medium"
         >
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
             <span>{errorMsg}</span>
           </div>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="text-red-700 hover:text-red-950 font-semibold px-2 cursor-pointer"
+            className="text-[#DC2626] hover:underline font-semibold px-2 cursor-pointer"
           >
             Đóng
           </button>
@@ -795,14 +795,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       )}
 
       {/* 3.2. HAI TAB LỚN BÊN DƯỚI HEADER */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 inline-flex flex-wrap gap-1.5">
+      <div className="bg-[#F5EFEA] border border-[#EFE6E0] rounded-2xl p-1.5 inline-flex flex-wrap gap-1.5">
         <button
           type="button"
           onClick={() => setActiveTab('registrations')}
           className={`h-10 px-5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeTab === 'registrations'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+              ? 'bg-[#DC2626] text-white shadow-xs'
+              : 'text-[#57534E] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
           }`}
         >
           <ClipboardList className="w-4 h-4" />
@@ -814,14 +814,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           onClick={() => setActiveTab('checkinout')}
           className={`h-10 px-5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeTab === 'checkinout'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+              ? 'bg-[#DC2626] text-white shadow-xs'
+              : 'text-[#57534E] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
           }`}
         >
           <QrCode className="w-4 h-4" />
           <span>Check in/out ({eventParticipations.length})</span>
           {filterCounts.pending > 0 && (
-            <span className="px-2 py-0.5 text-[11px] font-mono rounded-md bg-orange-500 text-white">
+            <span className="px-2 py-0.5 text-[11px] font-mono rounded-md bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]">
               {filterCounts.pending} chờ duyệt
             </span>
           )}
@@ -836,33 +836,33 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           {/* Khối trên — Cài đặt thời gian đăng ký */}
           <form
             onSubmit={handleSaveRegistrationSettings}
-            className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+            className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-5 space-y-4"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#EFE6E0] pb-3.5">
               <div className="flex items-center gap-2.5">
-                <Clock className="w-4 h-4 text-red-600 shrink-0" />
-                <h3 className="text-sm font-bold text-slate-900">
+                <Clock className="w-4 h-4 text-[#DC2626] shrink-0" />
+                <h3 className="text-sm font-bold text-[#1C1917]">
                   Cài đặt thời gian mở / đóng đăng ký sự kiện
                 </h3>
                 <span
-                  className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                  className={`px-2.5 py-0.5 text-xs font-bold rounded-lg border ${
                     regWindowState.badge === 'Đang mở'
-                      ? 'bg-emerald-100 text-emerald-800'
+                      ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
                       : regWindowState.badge === 'Sắp mở'
-                      ? 'bg-blue-100 text-blue-800'
-                      : 'bg-slate-200 text-slate-700'
+                      ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
+                      : 'bg-[#F5F5F4] text-[#A8A29E] border-[#E7E5E4]'
                   }`}
                 >
                   {regWindowState.badge}
                 </span>
               </div>
 
-              <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+              <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-[#1C1917] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isRegOpenToggle}
                   onChange={(e) => setIsRegOpenToggle(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                  className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#DC2626]"
                 />
                 <span>Bật cho phép sinh viên đăng ký</span>
               </label>
@@ -872,7 +872,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               <div>
                 <label
                   htmlFor="reg-start-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
                 >
                   Thời gian mở đăng ký
                 </label>
@@ -881,14 +881,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   type="datetime-local"
                   value={regStartStr}
                   onChange={(e) => setRegStartStr(e.target.value)}
-                  className="w-full h-10 px-3 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="reg-end-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
                 >
                   Thời gian đóng đăng ký (mặc định 22:00 hôm trước sự kiện)
                 </label>
@@ -897,7 +897,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   type="datetime-local"
                   value={regEndStr}
                   onChange={(e) => setRegEndStr(e.target.value)}
-                  className="w-full h-10 px-3 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
@@ -911,14 +911,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                       )
                     )
                   }
-                  className="h-10 px-3 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                  className="h-10 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Đặt 22:00 hôm trước
                 </button>
                 <button
                   type="submit"
                   disabled={savingRegSettings}
-                  className="h-10 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                  className="h-10 px-4 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {savingRegSettings ? 'Đang lưu...' : 'Lưu cài đặt'}
                 </button>
@@ -927,39 +927,39 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           </form>
 
           {/* Khối dưới — Bảng danh sách đã đăng ký (Đúng 5 cột: STT, Mã sinh viên, Họ và tên, Lớp, Thời gian đăng ký) */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EFE6E0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-[#1C1917]">
                   Bảng danh sách sinh viên đã đăng ký ({eventParticipations.length})
                 </h3>
               </div>
 
               <div className="relative w-full sm:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={regSearch}
                   onChange={(e) => setRegSearch(e.target.value)}
                   placeholder="Tìm nhanh theo MSSV, Họ tên, Lớp..."
-                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
             </div>
 
             {eventParticipations.length === 0 ? (
               <div className="p-12 text-center">
-                <p className="text-sm font-bold text-slate-600">Chưa có lượt đăng kí</p>
+                <p className="text-sm font-bold text-[#78716C]">Chưa có lượt đăng kí</p>
               </div>
             ) : filteredRegistrationRows.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-500">
+              <div className="p-10 text-center text-xs text-[#78716C]">
                 Không tìm thấy sinh viên nào khớp với từ khóa tìm kiếm.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500">
+                    <tr className="border-b border-[#EFE6E0] bg-[#FAF7F5] text-[11px] font-bold text-[#78716C]">
                       <th className="py-3 px-4 w-16">STT</th>
                       <th className="py-3 px-4 whitespace-nowrap">Mã sinh viên</th>
                       <th className="py-3 px-4">Họ và tên</th>
@@ -967,22 +967,22 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                       <th className="py-3 px-4 whitespace-nowrap">Thời gian đăng ký</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
+                  <tbody className="divide-y divide-[#EFE6E0] text-sm">
                     {filteredRegistrationRows.map((p, idx) => (
-                      <tr key={p.id} className="hover:bg-slate-50/80">
-                        <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                      <tr key={p.id} className="hover:bg-[#FAF7F5]/80">
+                        <td className="py-3 px-4 font-mono text-xs text-[#78716C]">
                           {idx + 1}
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono text-xs font-bold text-[#1C1917] whitespace-nowrap">
                           {p.studentCode}
                         </td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">
+                        <td className="py-3 px-4 font-semibold text-[#1C1917]">
                           {p.fullName}
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono text-xs text-[#1C1917] whitespace-nowrap">
                           {p.className}
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono text-xs text-[#78716C] whitespace-nowrap">
                           {formatDateVN(p.registeredAt || p.checkInAt || p.reviewedAt, true)}
                         </td>
                       </tr>
@@ -1003,27 +1003,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           {/* Hàng 1 — 2 thẻ cài đặt song song: Thẻ trái Check-in, Thẻ phải Check-out */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Thẻ trái: Cài đặt Check-in */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-[#EFE6E0] pb-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-slate-900">Cài đặt Check-in</span>
+                  <span className="text-sm font-bold text-[#1C1917]">Cài đặt Check-in</span>
                   <span
-                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg border ${
                       ciWindowState.isOpen
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-700'
+                        ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : 'bg-[#F5F5F4] text-[#A8A29E] border-[#E7E5E4]'
                     }`}
                   >
                     {ciWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
                   </span>
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1C1917] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={isCiOpenToggle}
                     onChange={(e) => setIsCiOpenToggle(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                    className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#DC2626]"
                   />
                   <span>Bật Check-in</span>
                 </label>
@@ -1033,7 +1033,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <div>
                   <label
                     htmlFor="roster-ci-start"
-                    className="block text-xs font-semibold text-slate-600 mb-1"
+                    className="block text-xs font-semibold text-[#78716C] mb-1"
                   >
                     Thời gian mở Check-in
                   </label>
@@ -1042,13 +1042,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     type="datetime-local"
                     value={ciStartStr}
                     onChange={(e) => setCiStartStr(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="roster-ci-end"
-                    className="block text-xs font-semibold text-slate-600 mb-1"
+                    className="block text-xs font-semibold text-[#78716C] mb-1"
                   >
                     Thời gian đóng Check-in
                   </label>
@@ -1057,7 +1057,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     type="datetime-local"
                     value={ciEndStr}
                     onChange={(e) => setCiEndStr(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
               </div>
@@ -1072,7 +1072,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     setCiStartStr(toDatetimeLocalInputString(now));
                     setCiEndStr(toDatetimeLocalInputString(in30));
                   }}
-                  className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                  className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl cursor-pointer transition-colors"
                 >
                   Mở nhanh 30 phút
                 </button>
@@ -1081,7 +1081,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   type="button"
                   disabled={savingCiSettings}
                   onClick={() => handleSaveMilestoneSettings('checkin')}
-                  className="h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl cursor-pointer"
+                  className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl cursor-pointer transition-colors"
                 >
                   {savingCiSettings ? 'Đang lưu...' : 'Lưu Check-in'}
                 </button>
@@ -1089,27 +1089,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
             </div>
 
             {/* Thẻ phải: Cài đặt Check-out */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-[#EFE6E0] pb-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-slate-900">Cài đặt Check-out</span>
+                  <span className="text-sm font-bold text-[#1C1917]">Cài đặt Check-out</span>
                   <span
-                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg ${
+                    className={`px-2.5 py-0.5 text-xs font-bold rounded-lg border ${
                       coWindowState.isOpen
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-700'
+                        ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : 'bg-[#F5F5F4] text-[#A8A29E] border-[#E7E5E4]'
                     }`}
                   >
                     {coWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
                   </span>
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1C1917] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={isCoOpenToggle}
                     onChange={(e) => setIsCoOpenToggle(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                    className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#DC2626]"
                   />
                   <span>Bật Check-out</span>
                 </label>
@@ -1119,7 +1119,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <div>
                   <label
                     htmlFor="roster-co-start"
-                    className="block text-xs font-semibold text-slate-600 mb-1"
+                    className="block text-xs font-semibold text-[#78716C] mb-1"
                   >
                     Thời gian mở Check-out
                   </label>
@@ -1128,13 +1128,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     type="datetime-local"
                     value={coStartStr}
                     onChange={(e) => setCoStartStr(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="roster-co-end"
-                    className="block text-xs font-semibold text-slate-600 mb-1"
+                    className="block text-xs font-semibold text-[#78716C] mb-1"
                   >
                     Thời gian đóng Check-out
                   </label>
@@ -1143,7 +1143,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     type="datetime-local"
                     value={coEndStr}
                     onChange={(e) => setCoEndStr(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
               </div>
@@ -1158,7 +1158,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     setCoStartStr(toDatetimeLocalInputString(now));
                     setCoEndStr(toDatetimeLocalInputString(in30));
                   }}
-                  className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                  className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl cursor-pointer transition-colors"
                 >
                   Mở nhanh 30 phút
                 </button>
@@ -1167,7 +1167,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   type="button"
                   disabled={savingCoSettings}
                   onClick={() => handleSaveMilestoneSettings('checkout')}
-                  className="h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl cursor-pointer"
+                  className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl cursor-pointer transition-colors"
                 >
                   {savingCoSettings ? 'Đang lưu...' : 'Lưu Check-out'}
                 </button>
@@ -1176,7 +1176,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           </div>
 
           {/* Hàng 2 — Thanh lọc & duyệt nhanh */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
@@ -1193,8 +1193,8 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   onClick={() => setCioFilter(pill.id)}
                   className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     cioFilter === pill.id
-                      ? 'bg-red-600 text-white'
-                      : 'bg-orange-500/10 text-orange-800 hover:bg-orange-500 hover:text-white'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA]'
                   }`}
                 >
                   {pill.label}
@@ -1204,13 +1204,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
 
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
               <div className="relative flex-1 sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={cioSearch}
                   onChange={(e) => setCioSearch(e.target.value)}
                   placeholder="Tìm MSSV, Họ tên, Lớp..."
-                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
@@ -1218,7 +1218,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 type="button"
                 disabled={batchApproving || filterCounts.pending === 0}
                 onClick={handleBatchApprove}
-                className="h-9 px-4 bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 px-4 bg-[#16A34A] hover:bg-[#15803D] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] disabled:border disabled:border-[#E7E5E4] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <CheckCheck className="w-4 h-4" />
                 <span>
@@ -1231,16 +1231,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           </div>
 
           {/* Hàng 3 — 1 Bảng tổng hợp toàn chiều rộng */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden">
             {filteredCheckInOutRows.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
+              <div className="p-10 text-center text-sm text-[#78716C]">
                 Không có bản ghi nào trong bộ lọc hiện tại.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500">
+                    <tr className="border-b border-[#EFE6E0] bg-[#FAF7F5] text-[11px] font-bold text-[#78716C]">
                       <th className="py-3 px-3 w-12">STT</th>
                       <th className="py-3 px-3 whitespace-nowrap">MSSV</th>
                       <th className="py-3 px-3">Họ và tên</th>
@@ -1252,18 +1252,18 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                       <th className="py-3 px-3 text-right whitespace-nowrap">Thao tác</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
+                  <tbody className="divide-y divide-[#EFE6E0] text-xs">
                     {filteredCheckInOutRows.map(
                       ({ participation: p, ciStatus, coStatus, summary, hasPending }, idx) => (
-                        <tr key={p.id} className="hover:bg-slate-50/80 align-middle">
-                          <td className="py-3 px-3 font-mono text-slate-500">{idx + 1}</td>
-                          <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                        <tr key={p.id} className="hover:bg-[#FAF7F5]/80 align-middle">
+                          <td className="py-3 px-3 font-mono text-[#78716C]">{idx + 1}</td>
+                          <td className="py-3 px-3 font-mono font-bold text-[#1C1917] whitespace-nowrap">
                             {p.studentCode}
                           </td>
-                          <td className="py-3 px-3 font-semibold text-slate-900">
+                          <td className="py-3 px-3 font-semibold text-[#1C1917]">
                             {p.fullName}
                           </td>
-                          <td className="py-3 px-3 font-mono text-slate-700 whitespace-nowrap">
+                          <td className="py-3 px-3 font-mono text-[#1C1917] whitespace-nowrap">
                             {p.className}
                           </td>
 
@@ -1275,7 +1275,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   type="button"
                                   onClick={() => openPhotoInLightbox(p.studentCode, 'checkin')}
                                   title="Bấm để phóng to kiểm tra khuôn mặt & Watermark"
-                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
+                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-[#E7E5E4] bg-slate-900 shrink-0 cursor-pointer"
                                 >
                                   <img
                                     src={getOptimizedCloudinaryThumbnailUrl(p.checkInPhotoUrl)}
@@ -1288,7 +1288,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   </span>
                                 </button>
                                 <div className="space-y-1 min-w-0">
-                                  <div className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                  <div className="font-mono text-[11px] text-[#78716C] whitespace-nowrap">
                                     {formatDateVN(p.checkInAt, true)}
                                   </div>
                                   <div className="flex items-center gap-1">
@@ -1307,8 +1307,8 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                       }
                                       className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
                                         ciStatus === 'approved'
-                                          ? 'bg-emerald-100 text-emerald-800 cursor-default'
-                                          : 'bg-red-600 hover:bg-red-700 text-white'
+                                          ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] cursor-default'
+                                          : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
                                       }`}
                                     >
                                       {ciStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
@@ -1323,7 +1323,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'rejected'
                                         )
                                       }
-                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white cursor-pointer"
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] cursor-pointer"
                                     >
                                       Từ chối
                                     </button>
@@ -1331,17 +1331,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                 </div>
                               </div>
                             ) : ciStatus === 'rejected' ? (
-                              <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                              <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>Đã từ chối (đã xóa ảnh)</span>
                               </span>
                             ) : ciStatus === 'approved' ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                              <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Đã xác nhận ({ p.source === 'manual' ? 'Thủ công' : 'Excel' })</span>
+                                <span>Đã xác nhận ({p.source === 'manual' ? 'Thủ công' : 'Excel'})</span>
                               </span>
                             ) : (
-                              <span className="text-slate-400">Chưa có ảnh</span>
+                              <span className="text-[#78716C]">Chưa có ảnh</span>
                             )}
                           </td>
 
@@ -1355,7 +1355,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                     openPhotoInLightbox(p.studentCode, 'checkout')
                                   }
                                   title="Bấm để phóng to kiểm tra khuôn mặt & Watermark"
-                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-slate-300 bg-slate-900 shrink-0 cursor-pointer"
+                                  className="relative group w-16 h-12 rounded-lg overflow-hidden border border-[#E7E5E4] bg-slate-900 shrink-0 cursor-pointer"
                                 >
                                   <img
                                     src={getOptimizedCloudinaryThumbnailUrl(p.checkOutPhotoUrl)}
@@ -1368,7 +1368,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   </span>
                                 </button>
                                 <div className="space-y-1 min-w-0">
-                                  <div className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                  <div className="font-mono text-[11px] text-[#78716C] whitespace-nowrap">
                                     {formatDateVN(p.checkOutAt, true)}
                                   </div>
                                   <div className="flex items-center gap-1">
@@ -1387,8 +1387,8 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                       }
                                       className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
                                         coStatus === 'approved'
-                                          ? 'bg-emerald-100 text-emerald-800 cursor-default'
-                                          : 'bg-red-600 hover:bg-red-700 text-white'
+                                          ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] cursor-default'
+                                          : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
                                       }`}
                                     >
                                       {coStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
@@ -1403,7 +1403,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'rejected'
                                         )
                                       }
-                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white cursor-pointer"
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] cursor-pointer"
                                     >
                                       Từ chối
                                     </button>
@@ -1411,17 +1411,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                 </div>
                               </div>
                             ) : coStatus === 'rejected' ? (
-                              <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                              <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>Đã từ chối (đã xóa ảnh)</span>
                               </span>
                             ) : coStatus === 'approved' ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                              <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Đã xác nhận ({ p.source === 'manual' ? 'Thủ công' : 'Excel' })</span>
+                                <span>Đã xác nhận ({p.source === 'manual' ? 'Thủ công' : 'Excel'})</span>
                               </span>
                             ) : (
-                              <span className="text-slate-400">Chưa có ảnh</span>
+                              <span className="text-[#78716C]">Chưa có ảnh</span>
                             )}
                           </td>
 
@@ -1430,15 +1430,15 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                             <div
                               className={`font-bold ${
                                 summary.attendanceLevel === 'full'
-                                  ? 'text-emerald-700'
+                                  ? 'text-[#15803D]'
                                   : summary.attendanceLevel === 'half'
-                                  ? 'text-amber-700'
-                                  : 'text-slate-500'
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#78716C]'
                               }`}
                             >
                               {summary.resultLabel}
                             </div>
-                            <div className="font-mono font-bold text-slate-900 mt-0.5">
+                            <div className="font-mono font-bold text-[#1C1917] mt-0.5">
                               +{formatPoints(summary.earnedPoints)} /{' '}
                               {formatPoints(currentEvent.points)} điểm
                             </div>
@@ -1447,22 +1447,22 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                           {/* Cột Trạng thái duyệt */}
                           <td className="py-3 px-3 whitespace-nowrap">
                             {hasPending ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] font-bold">
                                 <Clock className="w-3.5 h-3.5" />
                                 <span>Chờ duyệt ảnh</span>
                               </span>
                             ) : summary.attendanceLevel !== 'none' ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] font-bold">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Đã duyệt</span>
                               </span>
                             ) : ciStatus === 'rejected' || coStatus === 'rejected' ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-red-600">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-bold">
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>Bị từ chối</span>
                               </span>
                             ) : (
-                              <span className="text-slate-500">Chưa điểm danh</span>
+                              <span className="text-[#78716C]">Chưa điểm danh</span>
                             )}
                           </td>
 
@@ -1482,7 +1482,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                   setManualError(null);
                                   setShowManualModal(true);
                                 }}
-                                className="h-7 px-2.5 text-[11px] font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-lg cursor-pointer"
+                                className="h-7 px-2.5 text-[11px] font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-lg cursor-pointer transition-colors"
                               >
                                 Sửa mức điểm
                               </button>
@@ -1491,7 +1491,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                 onClick={() => removeParticipation(currentEvent.id, p.studentCode)}
                                 title="Xóa bản ghi của sinh viên này"
                                 aria-label={`Xóa bản ghi của ${p.studentCode}`}
-                                className="h-7 w-7 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                                className="h-7 w-7 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1525,8 +1525,8 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <span
                     className={`px-2 py-0.5 text-[11px] font-bold rounded-md ${
                       activeLightboxItem.milestone === 'checkin'
-                        ? 'bg-red-600 text-white'
-                        : 'bg-orange-500 text-white'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-[#FFF7ED] text-[#9A3412] border border-[#FED7AA]'
                     }`}
                   >
                     {activeLightboxItem.milestone === 'checkin' ? 'CHECK-IN' : 'CHECK-OUT'}
@@ -1619,7 +1619,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     );
                     setLightboxIndex(null);
                   }}
-                  className="h-10 px-4 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-10 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <XCircle className="w-4 h-4" />
                   <span>Từ chối & Xóa ảnh khỏi Cloudinary</span>
@@ -1634,7 +1634,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                       'approved'
                     );
                   }}
-                  className="h-10 px-5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-10 px-5 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
                   <span>Duyệt ảnh này</span>
@@ -1655,13 +1655,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           aria-labelledby="manual-modal-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-6 shadow-xl">
+          <div className="bg-[#FFFFFF] w-full max-w-lg rounded-2xl border border-[#EFE6E0] p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 id="manual-modal-title" className="text-base font-bold text-slate-900">
+                <h3 id="manual-modal-title" className="text-base font-bold text-[#1C1917]">
                   Điểm danh thủ công
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-[#78716C] mt-0.5">
                   Thêm hoặc cập nhật điểm cho cả sinh viên chưa đăng ký trước
                 </p>
               </div>
@@ -1669,14 +1669,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 type="button"
                 onClick={() => setShowManualModal(false)}
                 aria-label="Đóng hộp thoại điểm danh thủ công"
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-[#FAF7F5] flex items-center justify-center text-[#78716C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {manualError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+              <div className="mb-4 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                 {manualError}
               </div>
             )}
@@ -1686,9 +1686,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <div>
                   <label
                     htmlFor="manual-mssv-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1"
                   >
-                    Mã số sinh viên (MSSV) <span className="text-red-600">*</span>
+                    Mã số sinh viên (MSSV) <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="manual-mssv-input"
@@ -1697,16 +1697,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     value={manualCode}
                     onChange={(e) => handleManualCodeChange(e.target.value)}
                     placeholder="VD: CT110159"
-                    className="w-full h-10 px-3 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm font-mono uppercase bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="manual-class-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1"
                   >
-                    Lớp <span className="text-red-600">*</span>
+                    Lớp <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="manual-class-input"
@@ -1715,7 +1715,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     value={manualClass}
                     onChange={(e) => setManualClass(e.target.value.toUpperCase())}
                     placeholder="VD: CT7A"
-                    className="w-full h-10 px-3 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm font-mono uppercase bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
               </div>
@@ -1723,9 +1723,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               <div>
                 <label
                   htmlFor="manual-name-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
                 >
-                  Họ và tên sinh viên <span className="text-red-600">*</span>
+                  Họ và tên sinh viên <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
                   id="manual-name-input"
@@ -1734,14 +1734,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   value={manualName}
                   onChange={(e) => setManualName(e.target.value)}
                   placeholder="Nhập họ và tên đầy đủ"
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
               {/* Lựa chọn Mức độ ghi nhận điểm (Tham gia đủ 100% hoặc Tham gia một nửa 50%) */}
               <div>
-                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Mức độ ghi nhận tham gia <span className="text-red-600">*</span>
+                <span className="block text-xs font-semibold text-[#1C1917] mb-1.5">
+                  Mức độ ghi nhận tham gia <span className="text-[#DC2626]">*</span>
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
@@ -1749,12 +1749,12 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     onClick={() => setManualLevel('full')}
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       manualLevel === 'full'
-                        ? 'border-red-600 bg-red-50/70 text-slate-900'
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                        ? 'border-[#DC2626] bg-[#FEF2F2] text-[#1C1917]'
+                        : 'border-[#E7E5E4] hover:bg-[#FAF7F5] text-[#78716C]'
                     }`}
                   >
                     <div className="text-xs font-bold">Tham gia đủ (100% điểm)</div>
-                    <div className="text-sm font-mono font-bold text-emerald-700 mt-0.5">
+                    <div className="text-sm font-mono font-bold text-[#15803D] mt-0.5">
                       +{formatPoints(currentEvent.points)} điểm
                     </div>
                   </button>
@@ -1764,12 +1764,12 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                     onClick={() => setManualLevel('half')}
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       manualLevel === 'half'
-                        ? 'border-red-600 bg-red-50/70 text-slate-900'
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                        ? 'border-[#DC2626] bg-[#FEF2F2] text-[#1C1917]'
+                        : 'border-[#E7E5E4] hover:bg-[#FAF7F5] text-[#78716C]'
                     }`}
                   >
                     <div className="text-xs font-bold">Tham gia một nửa (50% điểm)</div>
-                    <div className="text-sm font-mono font-bold text-amber-700 mt-0.5">
+                    <div className="text-sm font-mono font-bold text-[#B45309] mt-0.5">
                       +{formatPoints(cleanDecimalPoints(currentEvent.points / 2))} điểm
                     </div>
                   </button>
@@ -1779,7 +1779,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               <div>
                 <label
                   htmlFor="manual-note-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
                 >
                   Ghi chú
                 </label>
@@ -1789,7 +1789,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   value={manualNote}
                   onChange={(e) => setManualNote(e.target.value)}
                   placeholder="VD: Điểm danh bổ sung, Ban tổ chức..."
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
@@ -1797,14 +1797,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <button
                   type="button"
                   onClick={() => setShowManualModal(false)}
-                  className="h-10 px-4 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                  className="h-10 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer transition-colors"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={manualSaving}
-                  className="h-10 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-10 px-5 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{manualSaving ? 'Đang lưu...' : 'Lưu điểm danh thủ công'}</span>
@@ -1825,13 +1825,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           aria-labelledby="excel-modal-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-4xl rounded-2xl border border-slate-200 p-6 shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div className="bg-[#FFFFFF] w-full max-w-4xl rounded-2xl border border-[#EFE6E0] p-6 shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#EFE6E0]">
               <div className="min-w-0">
-                <h3 id="excel-modal-title" className="text-base font-bold text-slate-900 truncate">
+                <h3 id="excel-modal-title" className="text-base font-bold text-[#1C1917] truncate">
                   Import Excel cho sự kiện: {currentEvent.title}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-[#78716C] mt-0.5">
                   Tự động nhận diện 6 cột: STT, Mã sinh viên, Họ và tên, Lớp, Có mặt ("X"), Ghi chú
                 </p>
               </div>
@@ -1839,7 +1839,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 type="button"
                 onClick={() => setShowExcelModal(false)}
                 aria-label="Đóng hộp thoại Import Excel"
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-lg hover:bg-[#FAF7F5] flex items-center justify-center text-[#78716C] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1858,13 +1858,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                    className="h-10 px-4 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer transition-colors"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Chọn file Excel (.xlsx, .xls)</span>
                   </button>
                   {uploadedFileName && (
-                    <span className="text-xs font-mono text-slate-600">
+                    <span className="text-xs font-mono text-[#78716C]">
                       {uploadedFileName}
                     </span>
                   )}
@@ -1874,7 +1874,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <button
                     type="button"
                     onClick={handleDownloadSampleExcel}
-                    className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Tải file mẫu</span>
@@ -1882,7 +1882,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <button
                     type="button"
                     onClick={handleLoadSampleExcel}
-                    className="h-9 px-3 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Nạp dữ liệu mẫu</span>
@@ -1891,27 +1891,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               </div>
 
               {excelError && (
-                <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+                <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                   {excelError}
                 </div>
               )}
 
               {parseResult?.fatalError && (
-                <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+                <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                   {parseResult.fatalError}
                 </div>
               )}
 
               {parseResult && !parseResult.fatalError && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3 text-xs">
                     <div>
                       Hợp lệ & Có mặt ("X"):{' '}
-                      <strong className="text-emerald-700 font-mono">
+                      <strong className="text-[#15803D] font-mono">
                         {validAttendedExcelRows.length} SV
                       </strong>{' '}
                       · Dòng lỗi:{' '}
-                      <strong className="text-red-600 font-mono">
+                      <strong className="text-[#DC2626] font-mono">
                         {errorExcelRows.length} dòng
                       </strong>
                     </div>
@@ -1922,17 +1922,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                         onClick={() =>
                           setPreviewRows((prev) => prev.filter((r) => r.isValid))
                         }
-                        className="h-8 px-3 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                        className="h-8 px-3 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-lg cursor-pointer transition-colors"
                       >
                         Loại bỏ tất cả dòng lỗi ({errorExcelRows.length})
                       </button>
                     )}
                   </div>
 
-                  <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-72">
+                  <div className="border border-[#EFE6E0] rounded-xl overflow-x-auto max-h-72">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 font-bold text-slate-500">
+                        <tr className="border-b border-[#EFE6E0] bg-[#FAF7F5] font-bold text-[#78716C]">
                           <th className="py-2 px-3">STT</th>
                           <th className="py-2 px-3">Mã sinh viên</th>
                           <th className="py-2 px-3">Họ và tên</th>
@@ -1941,11 +1941,11 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                           <th className="py-2 px-3">Trạng thái</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-[#EFE6E0]">
                         {previewRows.map((row) => (
                           <tr
                             key={row.rowIndex}
-                            className={!row.isValid ? 'bg-red-50 text-red-900' : ''}
+                            className={!row.isValid ? 'bg-[#FEF2F2] text-[#DC2626]' : ''}
                           >
                             <td className="py-2 px-3 font-mono">{row.stt}</td>
                             <td className="py-2 px-3 font-mono font-bold">
@@ -1958,15 +1958,15 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                             </td>
                             <td className="py-2 px-3">
                               {!row.isValid ? (
-                                <span className="text-red-700 font-semibold">
+                                <span className="text-[#DC2626] font-semibold">
                                   {row.errorReason}
                                 </span>
                               ) : row.isAttended ? (
-                                <span className="text-emerald-700 font-semibold">
+                                <span className="text-[#15803D] font-semibold">
                                   Hợp lệ (+{formatPoints(currentEvent.points)} điểm)
                                 </span>
                               ) : (
-                                <span className="text-slate-400">Vắng mặt (bỏ qua)</span>
+                                <span className="text-[#78716C]">Vắng mặt (bỏ qua)</span>
                               )}
                             </td>
                           </tr>
@@ -1978,11 +1978,11 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
+            <div className="pt-4 border-t border-[#EFE6E0] flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowExcelModal(false)}
-                className="h-10 px-4 text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer transition-colors"
               >
                 Đóng
               </button>
@@ -1990,7 +1990,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 type="button"
                 disabled={excelSaving || validAttendedExcelRows.length === 0}
                 onClick={handleConfirmExcelImport}
-                className="h-10 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white rounded-xl cursor-pointer"
+                className="h-10 px-5 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] text-white rounded-xl cursor-pointer transition-colors"
               >
                 {excelSaving
                   ? 'Đang lưu...'

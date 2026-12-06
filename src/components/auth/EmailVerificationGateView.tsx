@@ -74,15 +74,15 @@ export const EmailVerificationGateView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center p-4 sm:p-6">
-      <div className="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+    <div className="min-h-screen bg-[#FAF7F5] flex flex-col justify-center p-4 sm:p-6 text-[#1C1917]">
+      <div className="max-w-md w-full mx-auto bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 sm:p-8 shadow-xs">
         <img
           src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
           alt="Logo Học viện Kỹ thuật Mật mã"
           className="w-14 h-14 object-contain mb-4"
         />
 
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-2">
+        <h1 className="text-xl font-bold text-[#1C1917] tracking-tight mb-2">
           {unverifiedGateUser.isInvalidDomain
             ? 'Email không thuộc tên miền Học viện'
             : 'Chờ xác thực email trường (@actvn.edu.vn)'}
@@ -91,20 +91,20 @@ export const EmailVerificationGateView: React.FC = () => {
         {unverifiedGateUser.isInvalidDomain ? (
           <div
             role="alert"
-            className="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-800 leading-relaxed"
+            className="mb-6 bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-4 text-xs text-[#DC2626] leading-relaxed"
           >
             Tài khoản <span className="font-mono font-bold">{unverifiedGateUser.email}</span> không hợp lệ. Vui lòng sử dụng email do Học viện cấp (<span className="font-mono font-bold">@actvn.edu.vn</span>).
           </div>
         ) : (
           <>
-            <p className="text-sm text-slate-600 leading-relaxed mb-4">
+            <p className="text-sm text-[#78716C] leading-relaxed mb-4">
               Hệ thống đã gửi đường dẫn kích hoạt tới hộp thư trường:{' '}
-              <span className="font-mono font-bold text-slate-900">
+              <span className="font-mono font-bold text-[#1C1917]">
                 {unverifiedGateUser.email}
               </span>
             </p>
 
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6 text-xs text-amber-900 leading-relaxed space-y-1.5">
+            <div className="bg-[#FEF3C7] border border-[#FDE68A] rounded-xl p-4 mb-6 text-xs text-[#B45309] leading-relaxed space-y-1.5">
               <div className="font-bold">Hướng dẫn kích hoạt tài khoản:</div>
               <p>
                 1. Mở hộp thư Outlook của Học viện và tìm email xác thực từ hệ thống.
@@ -122,9 +122,9 @@ export const EmailVerificationGateView: React.FC = () => {
         {feedbackMsg && (
           <div
             role="status"
-            className="mb-4 bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-2.5 text-emerald-900 text-xs"
+            className="mb-4 bg-[#DCFCE7] border border-[#BBF7D0] rounded-xl p-3.5 flex items-start gap-2.5 text-[#15803D] text-xs"
           >
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
             <span>{feedbackMsg}</span>
           </div>
         )}
@@ -132,9 +132,9 @@ export const EmailVerificationGateView: React.FC = () => {
         {errorMsg && (
           <div
             role="alert"
-            className="mb-4 bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-red-800 text-xs"
+            className="mb-4 bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-3.5 flex items-start gap-2.5 text-[#DC2626] text-xs"
           >
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -146,7 +146,7 @@ export const EmailVerificationGateView: React.FC = () => {
                 type="button"
                 disabled={checking}
                 onClick={handleVerifiedClick}
-                className="w-full min-h-[48px] px-4 py-3 bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 bg-[#DC2626] hover:bg-[#B91C1C] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] disabled:border disabled:border-[#E7E5E4] text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
                 <span>
@@ -158,7 +158,7 @@ export const EmailVerificationGateView: React.FC = () => {
                 type="button"
                 disabled={cooldownSeconds > 0 || resending}
                 onClick={handleResendClick}
-                className="w-full min-h-[44px] px-4 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:bg-orange-200 disabled:text-white/80 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[44px] px-4 py-2.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] disabled:border-[#E7E5E4] text-[#9A3412] border border-[#FED7AA] font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 <span>
@@ -175,7 +175,7 @@ export const EmailVerificationGateView: React.FC = () => {
           <button
             type="button"
             onClick={logout}
-            className="w-full min-h-[40px] px-4 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[40px] px-4 py-2 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             <span>Đăng xuất</span>

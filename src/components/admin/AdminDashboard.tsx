@@ -115,7 +115,7 @@ export const AdminDashboard: React.FC = () => {
     <div
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`min-h-screen bg-slate-50 flex flex-col relative ${
+      className={`min-h-screen bg-[#FAF7F5] text-[#1C1917] flex flex-col relative ${
         isResizing ? 'select-none cursor-col-resize' : ''
       }`}
     >
@@ -131,20 +131,22 @@ export const AdminDashboard: React.FC = () => {
       {/* Thanh Menu Kéo Ngang (Thống nhất trên Laptop/PC, Tablet và Điện thoại) */}
       <aside
         style={{ width: `${sidebarWidth}px`, maxWidth: '88vw' }}
-        className={`fixed top-0 left-0 z-50 h-screen bg-white border-r border-slate-200 flex flex-col justify-between transition-transform duration-200 ease-out ${
+        className={`fixed top-0 left-0 z-50 h-screen bg-[#3F1013] border-r border-white/12 flex flex-col justify-between transition-transform duration-200 ease-out ${
           isMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
         <div>
           {/* Header trong Menu */}
-          <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="h-16 px-4 border-b border-white/12 flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-                alt="Logo Học viện Kỹ thuật Mật mã"
-                className="w-10 h-10 object-contain shrink-0"
-              />
-              <div className="text-sm font-bold text-slate-900 tracking-tight truncate">
+              <div className="w-10 h-10 rounded-full bg-white/95 p-1 flex items-center justify-center shrink-0">
+                <img
+                  src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+                  alt="Logo Học viện Kỹ thuật Mật mã"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="text-sm font-bold text-white tracking-tight truncate">
                 ACTVN Quản trị
               </div>
             </div>
@@ -155,13 +157,13 @@ export const AdminDashboard: React.FC = () => {
               onClick={() => setIsMenuOpen(false)}
               title="Thu gọn menu"
               aria-label="Đóng menu"
-              className="w-9 h-9 rounded-xl text-white bg-orange-500 hover:bg-orange-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl btn-sidebar-glass flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Các mục điều hướng chính + Nút Màn hình người dùng màu cam */}
+          {/* Các mục điều hướng chính + Nút Màn hình người dùng */}
           <nav aria-label="Điều hướng quản trị viên" className="p-3 space-y-1.5">
             {navItems.map((item) => {
               const isActive = activeSection === item.id;
@@ -172,8 +174,8 @@ export const AdminDashboard: React.FC = () => {
                   onClick={() => handleSelectSection(item.id)}
                   className={`w-full rounded-xl text-left px-3.5 py-2.5 flex items-center gap-3 transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-red-600 text-white font-semibold'
-                      : 'text-slate-700 hover:bg-orange-50 hover:text-orange-700 font-medium'
+                      ? 'bg-[#9A251B] text-white font-semibold'
+                      : 'text-[#F5D0C5] hover:bg-white/10 hover:text-white font-medium'
                   }`}
                 >
                   {item.icon}
@@ -184,12 +186,12 @@ export const AdminDashboard: React.FC = () => {
               );
             })}
 
-            {/* Nút chức năng "Màn hình người dùng" màu cam nằm trong mục menu */}
-            <div className="pt-2 mt-2 border-t border-slate-100">
+            {/* Nút chức năng "Màn hình người dùng" kính mờ nằm trong mục menu */}
+            <div className="pt-2 mt-2 border-t border-white/12">
               <button
                 type="button"
                 onClick={handleSwitchToUserScreen}
-                className="w-full rounded-xl text-left px-3.5 py-2.5 flex items-center gap-3 bg-orange-500 hover:bg-orange-600 text-white font-semibold transition-colors cursor-pointer shadow-xs"
+                className="w-full rounded-xl text-left px-3.5 py-2.5 flex items-center gap-3 btn-sidebar-glass font-semibold transition-colors cursor-pointer"
               >
                 <Eye className="w-5 h-5 shrink-0" />
                 <div className="min-w-0">
@@ -203,13 +205,13 @@ export const AdminDashboard: React.FC = () => {
         </div>
 
         {/* Thông tin Admin & Đăng xuất */}
-        <div className="p-3.5 border-t border-slate-100">
+        <div className="p-3.5 border-t border-white/12">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">
+              <div className="text-xs font-bold text-white truncate">
                 {currentUser.fullName}
               </div>
-              <div className="text-[11px] font-mono text-slate-500 truncate">
+              <div className="text-[11px] font-mono text-[#F5D0C5] truncate">
                 {currentUser.studentCode} · Admin
               </div>
             </div>
@@ -218,7 +220,7 @@ export const AdminDashboard: React.FC = () => {
               onClick={logout}
               title="Đăng xuất"
               aria-label="Đăng xuất khỏi hệ thống"
-              className="w-9 h-9 rounded-xl text-white bg-orange-500 hover:bg-orange-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl btn-sidebar-glass flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -237,7 +239,7 @@ export const AdminDashboard: React.FC = () => {
         >
           <div
             className={`w-1 h-full mx-auto transition-colors ${
-              isResizing ? 'bg-red-600' : 'bg-transparent group-hover:bg-orange-400'
+              isResizing ? 'bg-[#DC2626]' : 'bg-transparent group-hover:bg-[#EA580C]'
             }`}
           />
         </div>
@@ -245,29 +247,35 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header: 1 nút mở Menu duy nhất (3 dấu gạch ngang) giống nhau trên cả Laptop/PC, Tablet và Mobile */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+        {/* Top Header: dải chuyển sắc Scarlet Glow, nút menu kính mờ */}
+        <header className="sticky top-0 z-30 h-16 bg-scarlet-header border-b border-white/15 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsMenuOpen(true)}
               title="Mở menu điều hướng"
               aria-label="Mở menu điều hướng"
-              className="w-10 h-10 rounded-xl bg-orange-500 hover:bg-orange-600 text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 shadow-xs"
+              className="w-10 h-10 rounded-xl btn-header-glass inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <img
-              src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-              alt="Logo Học viện Kỹ thuật Mật mã"
-              className="w-8 h-8 object-contain shrink-0"
-            />
+            <div className="w-9 h-9 rounded-full bg-white/95 p-1 flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
+                alt="Logo Học viện Kỹ thuật Mật mã"
+                className="w-full h-full object-contain"
+              />
+            </div>
 
-            <h1 className="text-base font-bold text-slate-900 truncate">
+            <h1 className="text-base font-bold text-white truncate">
               {navItems.find((i) => i.id === activeSection)?.label}
             </h1>
           </div>
+
+          <span className="font-mono text-xs font-semibold text-white hidden sm:inline shrink-0">
+            {currentUser.studentCode}
+          </span>
         </header>
 
         {/* Nội dung phân hệ đang chọn */}

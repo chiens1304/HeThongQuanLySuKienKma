@@ -275,14 +275,14 @@ export const AdminSemestersEvents: React.FC = () => {
   const activeSemester = semesters.find((s) => s.id === selectedSemesterId);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-[#1C1917]">
       {/* Thanh quản lý Học kỳ & Thao tác chính */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
           <div className="min-w-[260px]">
             <label
               htmlFor="admin-semester-select"
-              className="block text-xs font-semibold text-slate-500 mb-1"
+              className="block text-xs font-semibold text-[#78716C] mb-1"
             >
               Học kỳ đang quản lý
             </label>
@@ -290,7 +290,7 @@ export const AdminSemestersEvents: React.FC = () => {
               id="admin-semester-select"
               value={selectedSemesterId}
               onChange={(e) => setSelectedSemesterId(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600"
+              className="w-full h-10 px-3 text-sm font-semibold bg-[#FFFFFF] border border-[#E7E5E4] rounded-xl text-[#1C1917] focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
             >
               {semesters.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -304,7 +304,7 @@ export const AdminSemestersEvents: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentSemester(activeSemester.id)}
-              className="self-start sm:self-end h-10 px-3.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              className="self-start sm:self-end h-10 px-3.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
             >
               Đặt làm Học kỳ hiện tại
             </button>
@@ -318,7 +318,7 @@ export const AdminSemestersEvents: React.FC = () => {
               setNewSemesterIsCurrent(true);
               setShowSemesterModal(true);
             }}
-            className="self-start sm:self-end h-10 px-3.5 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="self-start sm:self-end h-10 px-3.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Thêm học kỳ mới</span>
@@ -329,7 +329,7 @@ export const AdminSemestersEvents: React.FC = () => {
           <button
             type="button"
             onClick={openCreateEventModal}
-            className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-10 px-4 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <CalendarPlus className="w-4 h-4" />
             <span>Tạo sự kiện mới</span>
@@ -340,16 +340,16 @@ export const AdminSemestersEvents: React.FC = () => {
       {feedbackBanner && (
         <div
           role="status"
-          className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-emerald-900 font-medium"
+          className="bg-[#DCFCE7] border border-[#BBF7D0] rounded-xl px-4 py-3 flex items-center justify-between text-xs text-[#15803D] font-medium"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
             <span>{feedbackBanner}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedbackBanner(null)}
-            className="text-emerald-700 hover:text-emerald-950 font-semibold px-2 py-0.5 cursor-pointer"
+            className="text-[#15803D] hover:underline font-semibold px-2 py-0.5 cursor-pointer"
           >
             Đóng
           </button>
@@ -357,27 +357,27 @@ export const AdminSemestersEvents: React.FC = () => {
       )}
 
       {/* Bảng danh sách sự kiện theo học kỳ (PHẦN 2.2: cột Thao tác quản trị chỉ còn đúng 4 nút gọn gàng) */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl shadow-xs overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#EFE6E0] flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-[#1C1917]">
               Danh sách sự kiện ({activeSemester?.name || 'Tất cả'})
             </h2>
           </div>
-          <span className="text-xs font-mono tabular-nums text-slate-500">
+          <span className="text-xs font-mono tabular-nums text-[#78716C]">
             {filteredEvents.length} sự kiện
           </span>
         </div>
 
         {filteredEvents.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="text-sm font-semibold text-slate-800 mb-4">
+            <p className="text-sm font-semibold text-[#1C1917] mb-4">
               Chưa có sự kiện nào trong học kỳ này
             </p>
             <button
               type="button"
               onClick={openCreateEventModal}
-              className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
+              className="h-10 px-4 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
             >
               <CalendarPlus className="w-4 h-4" />
               <span>Tạo sự kiện đầu tiên</span>
@@ -387,7 +387,7 @@ export const AdminSemestersEvents: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold text-slate-500">
+                <tr className="border-b border-[#EFE6E0] bg-[#FAF7F5] text-[11px] font-bold text-[#78716C]">
                   <th className="py-3 px-4">Tên sự kiện</th>
                   <th className="py-3 px-4 whitespace-nowrap">Ngày tổ chức</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Điểm rèn luyện</th>
@@ -396,45 +396,45 @@ export const AdminSemestersEvents: React.FC = () => {
                   <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác quản trị</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
+              <tbody className="divide-y divide-[#EFE6E0] text-sm">
                 {filteredEvents.map((evt) => {
                   const approvedCount = approvedCountByEventId[evt.id] || 0;
                   const totalCount = totalRecordCountByEventId[evt.id] || 0;
                   const statusMeta = STATUS_NAMES[evt.status];
 
                   return (
-                    <tr key={evt.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={evt.id} className="hover:bg-[#FAF7F5]/70 transition-colors">
                       <td className="py-3.5 px-4 max-w-md">
-                        <div className="font-semibold text-slate-900 leading-snug">
+                        <div className="font-semibold text-[#1C1917] leading-snug">
                           {evt.title}
                         </div>
                         {evt.finalizedAt && (
-                          <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                          <div className="text-[11px] text-[#78716C] font-mono tabular-nums mt-0.5">
                             Đã chốt: {formatDateVN(evt.finalizedAt, true)} · Hạn ảnh:{' '}
                             {formatDateVN(evt.imagesExpireAt)}
                           </div>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-[#78716C] whitespace-nowrap">
                         {formatDateVN(evt.eventDate, true)}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-[#15803D] whitespace-nowrap">
                         +{formatPoints(evt.points)} điểm
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
                         <span className={statusMeta.tone}>{statusMeta.label}</span>
                       </td>
-                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-[#1C1917] whitespace-nowrap">
                         {approvedCount} / {totalCount} SV
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {/* Nút 1: Quản lý danh sách (gộp Quản lý điểm danh & Danh sách đăng kí, mở trang toàn màn hình) */}
+                          {/* Nút 1: Quản lý danh sách (Primary #DC2626) */}
                           <button
                             type="button"
                             onClick={() => setRosterEventId(evt.id)}
                             title="Mở trang toàn màn hình Quản lý danh sách đăng kí & Check in/out"
-                            className="h-8 px-3 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            className="h-8 px-3 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <ClipboardList className="w-3.5 h-3.5" />
                             <span>Quản lý danh sách</span>
@@ -447,32 +447,32 @@ export const AdminSemestersEvents: React.FC = () => {
                             onClick={() => setEventToFinalize(evt)}
                             className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
                               evt.status === 'finalized'
-                                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                                : 'text-white bg-red-600 hover:bg-red-700 cursor-pointer'
+                                ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
+                                : 'text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] cursor-pointer'
                             }`}
                           >
                             <Lock className="w-3.5 h-3.5" />
                             <span>Chốt danh sách</span>
                           </button>
 
-                          {/* Nút 3: Icon Sửa */}
+                          {/* Nút 3: Icon Sửa (Secondary Soft) */}
                           <button
                             type="button"
                             onClick={() => openEditEventModal(evt)}
                             aria-label={`Sửa sự kiện ${evt.title}`}
                             title="Chỉnh sửa sự kiện"
-                            className="h-8 w-8 text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
+                            className="h-8 w-8 text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
 
-                          {/* Nút 4: Icon Xóa */}
+                          {/* Nút 4: Icon Xóa (Warning Soft) */}
                           <button
                             type="button"
                             onClick={() => setEventToDelete(evt)}
                             aria-label={`Xóa sự kiện ${evt.title}`}
                             title="Xóa sự kiện"
-                            className="h-8 w-8 text-red-600 bg-red-50 hover:text-red-800 hover:bg-red-100 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
+                            className="h-8 w-8 text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -495,23 +495,23 @@ export const AdminSemestersEvents: React.FC = () => {
           aria-labelledby="modal-semester-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-6 shadow-lg">
+          <div className="bg-[#FFFFFF] w-full max-w-md rounded-2xl border border-[#EFE6E0] p-6 shadow-lg">
             <div className="flex items-center justify-between mb-4">
-              <h3 id="modal-semester-title" className="text-base font-bold text-slate-900">
+              <h3 id="modal-semester-title" className="text-base font-bold text-[#1C1917]">
                 Tạo học kỳ mới
               </h3>
               <button
                 type="button"
                 onClick={() => setShowSemesterModal(false)}
                 aria-label="Đóng hộp thoại tạo học kỳ"
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-[#FAF7F5] flex items-center justify-center text-[#78716C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {semesterError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+              <div className="mb-4 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                 {semesterError}
               </div>
             )}
@@ -520,9 +520,9 @@ export const AdminSemestersEvents: React.FC = () => {
               <div>
                 <label
                   htmlFor="new-semester-name"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                 >
-                  Tên học kỳ <span className="text-red-600">*</span>
+                  Tên học kỳ <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
                   id="new-semester-name"
@@ -532,16 +532,16 @@ export const AdminSemestersEvents: React.FC = () => {
                   value={newSemesterName}
                   onChange={(e) => setNewSemesterName(e.target.value)}
                   placeholder="Ví dụ: Học kỳ 2 - Năm học 2026-2027"
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
-              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2.5 text-xs font-medium text-[#1C1917] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={newSemesterIsCurrent}
                   onChange={(e) => setNewSemesterIsCurrent(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-red-600"
+                  className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#FEE2E2]"
                 />
                 <span>Đặt làm học kỳ hiện tại mặc định cho toàn hệ thống</span>
               </label>
@@ -550,13 +550,13 @@ export const AdminSemestersEvents: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSemesterModal(false)}
-                  className="h-10 px-4 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-xl cursor-pointer"
+                  className="h-10 px-4 text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-xl cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="h-10 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-xl cursor-pointer"
+                  className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
                 >
                   Lưu học kỳ
                 </button>
@@ -574,23 +574,23 @@ export const AdminSemestersEvents: React.FC = () => {
           aria-labelledby="modal-event-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-6 shadow-lg max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#FFFFFF] w-full max-w-lg rounded-2xl border border-[#EFE6E0] p-6 shadow-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 id="modal-event-title" className="text-base font-bold text-slate-900">
+              <h3 id="modal-event-title" className="text-base font-bold text-[#1C1917]">
                 {editingEvent ? 'Chỉnh sửa sự kiện' : 'Tạo sự kiện rèn luyện mới'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowEventModal(false)}
                 aria-label="Đóng hộp thoại sự kiện"
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-[#FAF7F5] flex items-center justify-center text-[#78716C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {eventError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs">
+              <div className="mb-4 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                 {eventError}
               </div>
             )}
@@ -598,13 +598,13 @@ export const AdminSemestersEvents: React.FC = () => {
             {confirmPointsChangeNeeded && editingEvent && (
               <div
                 role="alert"
-                className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2"
+                className="mb-4 bg-[#FEF3C7] border border-[#FDE68A] rounded-xl p-4 space-y-2"
               >
-                <div className="flex items-center gap-2 text-amber-900 text-xs font-bold">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="flex items-center gap-2 text-[#B45309] text-xs font-bold">
+                  <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0" />
                   <span>Xác nhận thay đổi điểm sự kiện đã có dữ liệu tham gia</span>
                 </div>
-                <p className="text-xs text-amber-800 leading-relaxed">
+                <p className="text-xs text-[#B45309] leading-relaxed">
                   Sự kiện này hiện đã có{' '}
                   <strong className="font-mono">
                     {totalRecordCountByEventId[editingEvent.id] || 0}
@@ -620,9 +620,9 @@ export const AdminSemestersEvents: React.FC = () => {
               <div>
                 <label
                   htmlFor="event-title-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                 >
-                  Tên sự kiện <span className="text-red-600">*</span>
+                  Tên sự kiện <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
                   id="event-title-input"
@@ -632,7 +632,7 @@ export const AdminSemestersEvents: React.FC = () => {
                   value={eventTitle}
                   onChange={(e) => setEventTitle(e.target.value)}
                   placeholder="Ví dụ: Hội thảo An toàn thông tin & Diễn tập CTF"
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
@@ -640,15 +640,15 @@ export const AdminSemestersEvents: React.FC = () => {
                 <div>
                   <label
                     htmlFor="event-semester-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
-                    Học kỳ <span className="text-red-600">*</span>
+                    Học kỳ <span className="text-[#DC2626]">*</span>
                   </label>
                   <select
                     id="event-semester-input"
                     value={eventSemesterId}
                     onChange={(e) => setEventSemesterId(e.target.value)}
-                    className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   >
                     {semesters.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -661,9 +661,9 @@ export const AdminSemestersEvents: React.FC = () => {
                 <div>
                   <label
                     htmlFor="event-date-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
-                    Thời gian tổ chức <span className="text-red-600">*</span>
+                    Thời gian tổ chức <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="event-date-input"
@@ -682,7 +682,7 @@ export const AdminSemestersEvents: React.FC = () => {
                         }
                       }
                     }}
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
               </div>
@@ -691,9 +691,9 @@ export const AdminSemestersEvents: React.FC = () => {
                 <div>
                   <label
                     htmlFor="event-points-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
-                    Điểm rèn luyện (hỗ trợ số thập phân) <span className="text-red-600">*</span>
+                    Điểm rèn luyện (hỗ trợ số thập phân) <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="event-points-input"
@@ -707,14 +707,14 @@ export const AdminSemestersEvents: React.FC = () => {
                       setEventPoints(e.target.value);
                       setConfirmPointsChangeNeeded(false);
                     }}
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="event-status-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
                     Trạng thái sự kiện
                   </label>
@@ -722,7 +722,7 @@ export const AdminSemestersEvents: React.FC = () => {
                     id="event-status-input"
                     value={eventStatus}
                     onChange={(e) => setEventStatus(e.target.value as EventStatus)}
-                    className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                    className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   >
                     <option value="upcoming">Sắp diễn ra (upcoming)</option>
                     <option value="ongoing">Đang diễn ra (ongoing)</option>
@@ -733,17 +733,17 @@ export const AdminSemestersEvents: React.FC = () => {
               </div>
 
               {/* Khung cài đặt nhanh Thời gian đăng ký (mặc định đóng 22:00 hôm trước ngày sự kiện) */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+              <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-800">
+                  <span className="text-xs font-bold text-[#1C1917]">
                     Cài đặt cổng đăng ký tham gia
                   </span>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1C1917] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={isRegistrationOpen}
                       onChange={(e) => setIsRegistrationOpen(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                      className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#FEE2E2]"
                     />
                     <span>Mở đăng ký</span>
                   </label>
@@ -753,7 +753,7 @@ export const AdminSemestersEvents: React.FC = () => {
                   <div>
                     <label
                       htmlFor="modal-reg-start"
-                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      className="block text-[11px] font-semibold text-[#78716C] mb-1"
                     >
                       Thời gian mở đăng ký
                     </label>
@@ -762,13 +762,13 @@ export const AdminSemestersEvents: React.FC = () => {
                       type="datetime-local"
                       value={regStartStr}
                       onChange={(e) => setRegStartStr(e.target.value)}
-                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-lg focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                     />
                   </div>
                   <div>
                     <label
                       htmlFor="modal-reg-end"
-                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      className="block text-[11px] font-semibold text-[#78716C] mb-1"
                     >
                       Hạn đóng đăng ký (gợi ý 22:00 hôm trước)
                     </label>
@@ -777,7 +777,7 @@ export const AdminSemestersEvents: React.FC = () => {
                       type="datetime-local"
                       value={regEndStr}
                       onChange={(e) => setRegEndStr(e.target.value)}
-                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-lg focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                     />
                   </div>
                 </div>
@@ -786,7 +786,7 @@ export const AdminSemestersEvents: React.FC = () => {
               <div>
                 <label
                   htmlFor="event-desc-input"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                 >
                   Mô tả chi tiết sự kiện
                 </label>
@@ -797,7 +797,7 @@ export const AdminSemestersEvents: React.FC = () => {
                   value={eventDescription}
                   onChange={(e) => setEventDescription(e.target.value)}
                   placeholder="Địa điểm tổ chức, đối tượng tham gia, quyền lợi và quy định điểm danh..."
-                  className="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600"
+                  className="w-full p-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
 
@@ -805,13 +805,13 @@ export const AdminSemestersEvents: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowEventModal(false)}
-                  className="h-10 px-4 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-xl cursor-pointer"
+                  className="h-10 px-4 text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-xl cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="h-10 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-xl cursor-pointer"
+                  className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
                 >
                   {confirmPointsChangeNeeded
                     ? 'Xác nhận lưu thay đổi điểm'
@@ -832,16 +832,16 @@ export const AdminSemestersEvents: React.FC = () => {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-6 shadow-lg">
-            <div className="flex items-center gap-3 text-red-600 mb-3">
+          <div className="bg-[#FFFFFF] w-full max-w-md rounded-2xl border border-[#EFE6E0] p-6 shadow-lg">
+            <div className="flex items-center gap-3 text-[#DC2626] mb-3">
               <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h3 className="text-base font-bold text-slate-900">Xác nhận xóa sự kiện</h3>
+              <h3 className="text-base font-bold text-[#1C1917]">Xác nhận xóa sự kiện</h3>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed mb-4">
+            <p className="text-sm text-[#78716C] leading-relaxed mb-4">
               Bạn có chắc chắn muốn xóa sự kiện{' '}
-              <strong className="text-slate-900">"{eventToDelete.title}"</strong>?
+              <strong className="text-[#1C1917]">"{eventToDelete.title}"</strong>?
               {(totalRecordCountByEventId[eventToDelete.id] || 0) > 0 && (
-                <span className="block mt-2 text-red-700 font-medium">
+                <span className="block mt-2 text-[#DC2626] font-medium">
                   Cảnh báo: Sự kiện này đang có{' '}
                   {totalRecordCountByEventId[eventToDelete.id]} bản ghi tham gia của sinh viên. Toàn bộ bản ghi tham gia của sự kiện này cũng sẽ bị xóa.
                 </span>
@@ -851,14 +851,14 @@ export const AdminSemestersEvents: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setEventToDelete(null)}
-                className="h-10 px-4 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl cursor-pointer"
               >
                 Hủy bỏ
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDeleteEvent}
-                className="h-10 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
               >
                 Xác nhận xóa
               </button>
@@ -874,33 +874,33 @@ export const AdminSemestersEvents: React.FC = () => {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-6 shadow-lg">
-            <div className="flex items-center gap-3 text-red-600 mb-3">
+          <div className="bg-[#FFFFFF] w-full max-w-md rounded-2xl border border-[#EFE6E0] p-6 shadow-lg">
+            <div className="flex items-center gap-3 text-[#DC2626] mb-3">
               <Lock className="w-5 h-5 shrink-0" />
-              <h3 className="text-base font-bold text-slate-900">Chốt danh sách tham gia</h3>
+              <h3 className="text-base font-bold text-[#1C1917]">Chốt danh sách tham gia</h3>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed mb-4">
+            <p className="text-sm text-[#78716C] leading-relaxed mb-4">
               Chuyển trạng thái sự kiện{' '}
-              <strong className="text-slate-900">"{eventToFinalize.title}"</strong> sang{' '}
-              <span className="font-mono font-semibold text-slate-900">finalized</span>.
+              <strong className="text-[#1C1917]">"{eventToFinalize.title}"</strong> sang{' '}
+              <span className="font-mono font-semibold text-[#1C1917]">finalized</span>.
             </p>
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-600 space-y-1.5 mb-5">
+            <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 text-xs text-[#78716C] space-y-1.5 mb-5">
               <div>
                 • Sinh viên đã được duyệt:{' '}
-                <strong className="font-mono text-slate-900">
+                <strong className="font-mono text-[#1C1917]">
                   {approvedCountByEventId[eventToFinalize.id] || 0} sinh viên
                 </strong>
               </div>
               <div>
                 • Điểm chuẩn sự kiện:{' '}
-                <strong className="font-mono text-emerald-700">
+                <strong className="font-mono text-[#15803D]">
                   +{formatPoints(eventToFinalize.points)} điểm (Tham gia một nửa: +
                   {formatPoints(cleanDecimalPoints(eventToFinalize.points / 2))} điểm)
                 </strong>
               </div>
               <div>
                 • Hạn lưu trữ ảnh minh chứng (<span className="font-mono">imagesExpireAt</span>):{' '}
-                <strong className="font-mono text-slate-900">
+                <strong className="font-mono text-[#1C1917]">
                   {formatDateVN(computeImagesExpireAt(new Date()), true)} (7 ngày sau khi chốt)
                 </strong>
               </div>
@@ -909,14 +909,14 @@ export const AdminSemestersEvents: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setEventToFinalize(null)}
-                className="h-10 px-4 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-xl cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={handleConfirmFinalizeEvent}
-                className="h-10 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
               >
                 Xác nhận chốt danh sách
               </button>

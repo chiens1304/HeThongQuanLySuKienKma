@@ -23,14 +23,14 @@ const AppRouter: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
           <img
             src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
             alt="Logo Học viện Kỹ thuật Mật mã"
             className="w-14 h-14 object-contain mx-auto"
           />
-          <p className="text-xs font-medium text-slate-500">
+          <p className="text-xs font-medium text-[#78716C]">
             Đang kết nối hệ thống ACTVN...
           </p>
         </div>
@@ -53,8 +53,9 @@ const AppRouter: React.FC = () => {
     return <LoginView />;
   }
 
-  // Nếu là Admin và đang chọn chế độ quản trị -> Desktop Dashboard
-  if (currentUser.role === 'admin' && viewMode === 'admin') {
+  // Bắt buộc kiểm tra cứng currentUser?.role === 'admin' trước khi render <AdminDashboard />
+  const isVerifiedAdmin = currentUser?.role === 'admin';
+  if (isVerifiedAdmin && viewMode === 'admin') {
     return <AdminDashboard />;
   }
 

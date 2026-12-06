@@ -584,7 +584,7 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const autostartMode = useMemo(() => {
-    if (typeof window === 'undefined') return null;
+    if (!import.meta.env.DEV || typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     return params.get('autostart');
   }, []);
@@ -623,10 +623,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   });
   const [authError, setAuthError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'student' | 'admin'>(() => {
-    if (autostartMode === 'student') return 'student';
-    return 'admin';
+  const [viewMode, setViewModeState] = useState<'student' | 'admin'>(() => {
+    if (autostartMode === '1' || autostartMode === 'admin') return 'admin';
+    return 'student';
   });
+  const setViewMode = useCallback(
+    (nextMode: 'student' | 'admin') => {
+      if (nextMode === 'admin' && currentUser?.role !== 'admin') {
+        setViewModeState('student');
+        return;
+      }
+      setViewModeState(nextMode);
+    },
+    [currentUser?.role]
+  );
 
   const [semesters, setSemesters] = useState<SemesterDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_SEMESTERS : []
@@ -710,7 +720,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         setCurrentUser(loadedUser);
         setOnboardingPending(null);
-        setViewMode(loadedUser.role === 'admin' ? 'admin' : 'student');
+        setViewModeState(loadedUser.role === 'admin' ? 'admin' : 'student');
       } else {
         const pendingProfile = loadPendingRegistrationProfile(check.normalizedEmail);
         if (pendingProfile && pendingProfile.fullName && pendingProfile.className) {
@@ -738,7 +748,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
             setCurrentUser(createdUser);
             setOnboardingPending(null);
-            setViewMode('student');
+            setViewModeState('student');
           } catch (err) {
             handleFirestoreError(err, OperationType.CREATE, userDocPath);
           }
@@ -2125,9 +2135,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? existingPart.checkInPhotoPublicId || existingPart.checkInPhotoPath
         : existingPart.checkOutPhotoPublicId || existingPart.checkOutPhotoPath;
 
+    const randomHex = Array.from(
+      typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+        ? crypto.getRandomValues(new Uint8Array(6))
+        : new Uint8Array([
+            Math.floor(Math.random() * 256),
+            Math.floor(Math.random() * 256),
+            Math.floor(Math.random() * 256),
+            Math.floor(Math.random() * 256),
+            Math.floor(Math.random() * 256),
+            Math.floor(Math.random() * 256),
+          ])
+    )
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const unpredictableFileBase = `${code}_${params.milestone}_${Date.now()}_${randomHex}`;
+
     if (isDemoMode) {
       const now = new Date();
-      const demoPublicId = `actvn_events/${params.eventId}/${params.milestone}_${code}_${now.getTime()}`;
+      const demoPublicId = `actvn_events/${params.eventId}/${unpredictableFileBase}`;
       setParticipations((prev) =>
         prev.map((p) => {
           if (p.id !== partId) return p;
@@ -2171,7 +2197,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let publicId = '';
     try {
       const formData = new FormData();
-      formData.append('file', params.blob, `${params.milestone}_${code}.jpg`);
+      formData.append('file', params.blob, `${unpredictableFileBase}.jpg`);
       formData.append('upload_preset', uploadPreset);
       formData.append('folder', 'actvn_events/' + params.eventId);
 

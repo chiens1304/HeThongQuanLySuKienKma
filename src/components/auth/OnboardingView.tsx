@@ -38,35 +38,35 @@ export const OnboardingView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center p-4 sm:p-6">
-      <div className="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+    <div className="min-h-screen bg-[#FAF7F5] flex flex-col justify-center p-4 sm:p-6 text-[#1C1917]">
+      <div className="max-w-md w-full mx-auto bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 sm:p-8 shadow-xs">
         <img
           src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
           alt="Logo Học viện Kỹ thuật Mật mã"
           className="w-14 h-14 object-contain mb-4"
         />
 
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight mb-5">
+        <h1 className="text-xl font-bold text-[#1C1917] tracking-tight mb-5">
           Hoàn tất hồ sơ sinh viên lần đầu
         </h1>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-6 space-y-2 text-xs">
+        <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-4 mb-6 space-y-2 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-slate-500">Mã sinh viên:</span>
-            <span className="font-mono font-bold text-slate-900">{onboardingPending.studentCode}</span>
+            <span className="text-[#78716C]">Mã sinh viên:</span>
+            <span className="font-mono font-bold text-[#1C1917]">{onboardingPending.studentCode}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-slate-500">Email học viện:</span>
-            <span className="font-mono text-slate-700">{onboardingPending.email}</span>
+            <span className="text-[#78716C]">Email học viện:</span>
+            <span className="font-mono text-[#1C1917]">{onboardingPending.email}</span>
           </div>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="mb-5 bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-red-800 text-xs"
+            className="mb-5 bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-3.5 flex items-start gap-2.5 text-[#DC2626] text-xs"
           >
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
@@ -75,9 +75,9 @@ export const OnboardingView: React.FC = () => {
           <div>
             <label
               htmlFor="onboarding-fullname"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-[#1C1917] mb-1.5"
             >
-              Họ và tên sinh viên <span className="text-red-600">*</span>
+              Họ và tên sinh viên <span className="text-[#DC2626]">*</span>
             </label>
             <input
               id="onboarding-fullname"
@@ -87,16 +87,16 @@ export const OnboardingView: React.FC = () => {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Ví dụ: Nguyễn Văn An"
-              className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
+              className="w-full h-11 px-3.5 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
             />
           </div>
 
           <div>
             <label
               htmlFor="onboarding-classname"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-[#1C1917] mb-1.5"
             >
-              Lớp niên chế <span className="text-red-600">*</span>
+              Lớp niên chế <span className="text-[#DC2626]">*</span>
             </label>
             <input
               id="onboarding-classname"
@@ -106,25 +106,25 @@ export const OnboardingView: React.FC = () => {
               value={className}
               onChange={(e) => setClassName(e.target.value.toUpperCase())}
               placeholder="Ví dụ: CT7A, AT19B, DT6A"
-              className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
+              className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
             />
           </div>
 
           <button
             type="submit"
             disabled={saving}
-            className="w-full min-h-[48px] bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
+            className="w-full min-h-[48px] bg-[#DC2626] hover:bg-[#B91C1C] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] disabled:border disabled:border-[#E7E5E4] text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer mt-2"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>{saving ? 'Đang lưu hồ sơ...' : 'Hoàn tất & Vào hệ thống'}</span>
           </button>
         </form>
 
-        <div className="mt-5 pt-4 border-t border-slate-100 flex justify-center">
+        <div className="mt-5 pt-4 border-t border-[#EFE6E0] flex justify-center">
           <button
             type="button"
             onClick={logout}
-            className="text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 flex items-center gap-1.5 py-2 px-3.5 rounded-lg transition-colors cursor-pointer"
+            className="text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] flex items-center gap-1.5 py-2 px-3.5 rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Đăng xuất</span>

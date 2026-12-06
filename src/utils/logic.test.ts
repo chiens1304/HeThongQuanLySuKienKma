@@ -21,6 +21,7 @@ import {
 import {
   extractValidBearerToken,
   generateCloudinaryDestroySignature,
+  isStudentOwnedPublicId,
   isValidActvnCloudinaryPublicId,
 } from '../../api/delete-photo';
 import { EventDoc, ParticipationDoc } from '../types/models';
@@ -310,18 +311,54 @@ test('getOptimizedCloudinaryThumbnailUrl inserts w_240,c_limit,q_auto,f_auto int
   );
 });
 
-test('Cloudinary delete-photo helpers validate actvn_events/ prefix, Bearer token, and SHA-1 signature', () => {
-  assert.equal(isValidActvnCloudinaryPublicId('actvn_events/evt_ai_sec_2026/checkin_CT110159'), true);
+test('Cloudinary delete-photo helpers validate actvn_events/ prefix, student ownership, Bearer token, and SHA-1 signature', () => {
+  assert.equal(
+    isValidActvnCloudinaryPublicId('actvn_events/evt_ai_sec_2026/CT110159_checkin_1733456789_a1b2c3d4e5f6'),
+    true
+  );
   assert.equal(isValidActvnCloudinaryPublicId('other_folder/evt_1/photo'), false);
   assert.equal(isValidActvnCloudinaryPublicId('actvn_events/../secret'), false);
+  assert.equal(isValidActvnCloudinaryPublicId('actvn_events//evt_1/photo'), false);
   assert.equal(isValidActvnCloudinaryPublicId(''), false);
 
-  assert.equal(extractValidBearerToken('Bearer firebase_id_token_sample_12345'), 'firebase_id_token_sample_12345');
+  // Student ownership validation: Student A can only match their own studentCode in publicId
+  assert.equal(
+    isStudentOwnedPublicId(
+      'actvn_events/evt_ai_sec_2026/CT100110_checkin_1733456789000_a1b2c3d4e5f6',
+      'ct100110'
+    ),
+    true
+  );
+  assert.equal(
+    isStudentOwnedPublicId(
+      'actvn_events/evt_ai_sec_2026/CT100110_checkout_1733456789000_a1b2c3d4e5f6_xyz123',
+      'CT100110'
+    ),
+    true
+  );
+  // Student CT100110 attempting to delete CT110159's photo must be rejected (false)
+  assert.equal(
+    isStudentOwnedPublicId(
+      'actvn_events/evt_ai_sec_2026/CT110159_checkin_1733456789000_a1b2c3d4e5f6',
+      'CT100110'
+    ),
+    false
+  );
+  // Legacy predictable format without student prefix must also be rejected for non-admin
+  assert.equal(
+    isStudentOwnedPublicId('actvn_events/evt_ai_sec_2026/checkin_CT110159', 'CT100110'),
+    false
+  );
+
+  assert.equal(
+    extractValidBearerToken('Bearer firebase_id_token_sample_12345'),
+    'firebase_id_token_sample_12345'
+  );
   assert.equal(extractValidBearerToken('Basic abc'), null);
   assert.equal(extractValidBearerToken(undefined), null);
 
   const sig = generateCloudinaryDestroySignature(
-    'actvn_events/evt_1/checkin_CT110159',
+    'actvn_events/evt_1/CT110159_checkin_1733456789_a1b2c3',
     1733456789,
     'my_api_secret'
   );
