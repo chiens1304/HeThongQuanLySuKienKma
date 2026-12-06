@@ -16,6 +16,7 @@ import {
   computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
   getOptimizedCloudinaryThumbnailUrl,
+  collectBrowserNotificationCandidates,
 } from './logic';
 import {
   extractValidBearerToken,
@@ -327,4 +328,102 @@ test('Cloudinary delete-photo helpers validate actvn_events/ prefix, Bearer toke
   assert.equal(sig.length, 40);
   assert.match(sig, /^[0-9a-f]{40}$/);
 });
+
+test('collectBrowserNotificationCandidates detects open registration, open check-in/out for registered events, review results, and deduplicates', () => {
+  const now = new Date('2026-12-06T10:00:00Z');
+  const events: EventDoc[] = [
+    {
+      id: 'evt_upcoming_open',
+      title: 'Hội thảo An toàn đám mây',
+      semesterId: 'sem1',
+      eventDate: new Date('2026-12-10T08:00:00Z'),
+      points: 3,
+      description: '',
+      status: 'upcoming',
+      isRegistrationOpen: true,
+      isCheckInOpen: false,
+      isCheckOutOpen: false,
+      finalizedAt: null,
+      imagesExpireAt: null,
+      imagesPurgedAt: null,
+      createdAt: now,
+    },
+    {
+      id: 'evt_ongoing_reg',
+      title: 'Tọa đàm Mật mã học',
+      semesterId: 'sem1',
+      eventDate: now,
+      points: 4,
+      description: '',
+      status: 'ongoing',
+      isRegistrationOpen: true,
+      isCheckInOpen: true,
+      isCheckOutOpen: true,
+      finalizedAt: null,
+      imagesExpireAt: null,
+      imagesPurgedAt: null,
+      createdAt: now,
+    },
+  ];
+
+  const myParticipations: ParticipationDoc[] = [
+    {
+      id: 'evt_ongoing_reg_CT110159',
+      eventId: 'evt_ongoing_reg',
+      semesterId: 'sem1',
+      studentCode: 'CT110159',
+      fullName: 'Nguyễn Văn An',
+      className: 'CT7A',
+      note: '',
+      source: 'web_checkin',
+      status: 'pending_review',
+      checkInStatus: 'approved',
+      checkInPhotoPublicId: 'actvn_events/evt_ongoing_reg/ci_1',
+      checkOutStatus: 'none',
+      checkInPhotoPath: null,
+      checkInAt: now,
+      checkOutPhotoPath: null,
+      checkOutAt: null,
+      reviewedBy: 'ADMIN',
+      reviewedAt: now,
+    },
+  ];
+
+  const notified = new Set<string>();
+  const batch1 = collectBrowserNotificationCandidates({
+    events,
+    myParticipations,
+    currentSemesterId: 'sem1',
+    alreadyNotifiedKeys: notified,
+    now,
+  });
+
+  // Expect:
+  // 1. reg_open:evt_upcoming_open (unregistered event with open registration)
+  // 2. reg_open:evt_ongoing_reg (registered event with open registration)
+  // 3. checkout_open:evt_ongoing_reg (registered ongoing event with open check-out and checkOutStatus == 'none'; check-in is already 'approved' so no checkin_open)
+  // 4. checkin_review:evt_ongoing_reg:approved:actvn_events/evt_ongoing_reg/ci_1
+  const keys = batch1.map((c) => c.key);
+  assert.ok(keys.includes('reg_open:evt_upcoming_open'));
+  assert.ok(keys.includes('reg_open:evt_ongoing_reg'));
+  assert.ok(keys.includes('checkout_open:evt_ongoing_reg'));
+  assert.ok(!keys.includes('checkin_open:evt_ongoing_reg'));
+  assert.ok(
+    keys.includes(
+      'checkin_review:evt_ongoing_reg:approved:actvn_events/evt_ongoing_reg/ci_1'
+    )
+  );
+
+  // Add all keys to notified set and verify zero duplicates on next poll
+  keys.forEach((k) => notified.add(k));
+  const batch2 = collectBrowserNotificationCandidates({
+    events,
+    myParticipations,
+    currentSemesterId: 'sem1',
+    alreadyNotifiedKeys: notified,
+    now,
+  });
+  assert.equal(batch2.length, 0);
+});
+
 

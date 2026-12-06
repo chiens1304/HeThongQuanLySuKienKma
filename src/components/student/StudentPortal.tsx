@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Award,
+  Bell,
+  BellOff,
   Calendar,
   Camera,
   CheckCircle2,
@@ -22,12 +24,17 @@ import { useApp } from '../../context/AppContext';
 import { EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
 import {
   calculateApprovedPointsForSemester,
+  collectBrowserNotificationCandidates,
   evaluateEventRegistrationWindow,
   evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
+  loadBrowserNotificationEnabledPref,
+  loadPushedNotificationKeys,
+  saveBrowserNotificationEnabledPref,
+  savePushedNotificationKeys,
   toDateObject,
 } from '../../utils/logic';
 import { CameraCaptureModal, CapturedWatermarkPhoto } from './CameraCaptureModal';
@@ -89,7 +96,23 @@ export const StudentPortal: React.FC = () => {
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
-  if (!currentUser) return null;
+  const studentCode = currentUser?.studentCode || '';
+  const isBrowserNotificationSupported =
+    typeof window !== 'undefined' && 'Notification' in window;
+
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
+    () => (isBrowserNotificationSupported ? window.Notification.permission : 'default')
+  );
+  const [isPushEnabled, setIsPushEnabled] = useState<boolean>(() =>
+    loadBrowserNotificationEnabledPref(studentCode)
+  );
+  const [pushFeedbackMessage, setPushFeedbackMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (studentCode) {
+      setIsPushEnabled(loadBrowserNotificationEnabledPref(studentCode));
+    }
+  }, [studentCode]);
 
   const eventsById = useMemo(() => {
     const map: Record<string, EventDoc> = {};
@@ -100,8 +123,8 @@ export const StudentPortal: React.FC = () => {
   }, [events]);
 
   const myParticipations = useMemo(
-    () => participations.filter((p) => p.studentCode === currentUser.studentCode),
-    [participations, currentUser.studentCode]
+    () => participations.filter((p) => p.studentCode === studentCode),
+    [participations, studentCode]
   );
 
   const myParticipationByEventId = useMemo(() => {
@@ -111,6 +134,120 @@ export const StudentPortal: React.FC = () => {
     });
     return map;
   }, [myParticipations]);
+
+  const dispatchBrowserNotifications = useCallback(() => {
+    if (
+      !isBrowserNotificationSupported ||
+      !studentCode ||
+      !isPushEnabled ||
+      window.Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+
+    const notifiedKeys = loadPushedNotificationKeys(studentCode);
+    const candidates = collectBrowserNotificationCandidates({
+      events,
+      myParticipations,
+      currentSemesterId: selectedSemesterId,
+      alreadyNotifiedKeys: notifiedKeys,
+      now: new Date(),
+    });
+
+    if (candidates.length === 0) return;
+
+    let hasNewDispatched = false;
+    candidates.forEach((candidate) => {
+      try {
+        const notif = new window.Notification(candidate.title, {
+          body: candidate.body,
+          icon: '/assets/aistudio/logo_h_c_vi_n_c502f5c5.png',
+          tag: `${studentCode}_${candidate.key}`,
+        });
+        notif.onclick = () => {
+          window.focus();
+          const targetEvent = eventsById[candidate.eventId];
+          if (targetEvent) {
+            setActiveTab('events');
+            setRegisterError(null);
+            setRegisterSuccess(null);
+            setSelectedEvent(targetEvent);
+          }
+          notif.close();
+        };
+        notifiedKeys.add(candidate.key);
+        hasNewDispatched = true;
+      } catch {
+        // Ignore browser notification creation errors
+      }
+    });
+
+    if (hasNewDispatched) {
+      savePushedNotificationKeys(studentCode, notifiedKeys);
+    }
+  }, [
+    isBrowserNotificationSupported,
+    studentCode,
+    isPushEnabled,
+    events,
+    myParticipations,
+    selectedSemesterId,
+    eventsById,
+  ]);
+
+  useEffect(() => {
+    dispatchBrowserNotifications();
+    const timer = window.setInterval(() => {
+      dispatchBrowserNotifications();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [dispatchBrowserNotifications]);
+
+  const handleRequestOrToggleBrowserPush = async () => {
+    setPushFeedbackMessage(null);
+    if (!isBrowserNotificationSupported) {
+      setPushFeedbackMessage('Trình duyệt hiện tại không hỗ trợ Web Notification API.');
+      return;
+    }
+
+    const currentPerm = window.Notification.permission;
+    setNotificationPermission(currentPerm);
+
+    if (currentPerm === 'default') {
+      try {
+        const perm = await window.Notification.requestPermission();
+        setNotificationPermission(perm);
+        if (perm === 'granted') {
+          setIsPushEnabled(true);
+          saveBrowserNotificationEnabledPref(studentCode, true);
+          setPushFeedbackMessage('Đã bật thông báo đẩy trình duyệt thành công.');
+        } else if (perm === 'denied') {
+          setPushFeedbackMessage(
+            'Bạn đã từ chối quyền thông báo. Vui lòng bật lại quyền thông báo trên thanh địa chỉ trình duyệt.'
+          );
+        }
+      } catch {
+        setPushFeedbackMessage('Không thể yêu cầu quyền thông báo trên trình duyệt này.');
+      }
+      return;
+    }
+
+    if (currentPerm === 'denied') {
+      setPushFeedbackMessage(
+        'Quyền thông báo đang bị chặn trên trình duyệt. Hãy nhấn vào biểu tượng ổ khóa cạnh thanh địa chỉ để cho phép thông báo.'
+      );
+      return;
+    }
+
+    const nextEnabled = !isPushEnabled;
+    setIsPushEnabled(nextEnabled);
+    saveBrowserNotificationEnabledPref(studentCode, nextEnabled);
+    setPushFeedbackMessage(
+      nextEnabled
+        ? 'Đã bật lại thông báo đẩy trình duyệt cho tài khoản của bạn.'
+        : 'Đã tạm tắt thông báo đẩy trình duyệt trên thiết bị này.'
+    );
+  };
 
   const filteredEvents = useMemo(() => {
     return events
@@ -164,6 +301,8 @@ export const StudentPortal: React.FC = () => {
         return db - da;
       });
   }, [myParticipations, eventsById, selectedSemesterId]);
+
+  if (!currentUser) return null;
 
   const currentSemesterName =
     semesters.find((s) => s.id === selectedSemesterId)?.name || 'Học kỳ hiện tại';
@@ -385,6 +524,64 @@ export const StudentPortal: React.FC = () => {
                     {tab.label}
                   </button>
                 ))}
+              </div>
+
+              {/* Thanh điều khiển Thông báo đẩy trình duyệt (Browser Notification) */}
+              <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {notificationPermission === 'granted' && isPushEnabled ? (
+                    <Bell className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <BellOff className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800">
+                      {!isBrowserNotificationSupported
+                        ? 'Trình duyệt không hỗ trợ thông báo đẩy'
+                        : notificationPermission === 'denied'
+                          ? 'Thông báo đẩy trình duyệt đang bị chặn'
+                          : notificationPermission === 'granted' && isPushEnabled
+                            ? 'Đang bật thông báo đẩy trình duyệt'
+                            : notificationPermission === 'granted' && !isPushEnabled
+                              ? 'Đang tạm tắt thông báo đẩy trình duyệt'
+                              : 'Thông báo đẩy nhắc nhở sự kiện qua trình duyệt'}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                      {notificationPermission === 'denied'
+                        ? 'Mở khóa quyền Thông báo trên thanh địa chỉ trình duyệt để nhận nhắc nhở khi mở cổng đăng ký, mở Check-in/out và duyệt ảnh.'
+                        : 'Tự động thông báo khi sự kiện mở cổng đăng ký, mở Check-in/Check-out hoặc có kết quả duyệt ảnh điểm danh.'}
+                    </p>
+                    {pushFeedbackMessage && (
+                      <p className="text-xs font-medium text-emerald-700 mt-1">
+                        {pushFeedbackMessage}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {isBrowserNotificationSupported && (
+                  <button
+                    type="button"
+                    onClick={handleRequestOrToggleBrowserPush}
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
+                      notificationPermission === 'granted' && isPushEnabled
+                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        : 'bg-orange-500 hover:bg-orange-600 text-white'
+                    }`}
+                  >
+                    {notificationPermission === 'granted' && isPushEnabled ? (
+                      <>
+                        <BellOff className="w-3.5 h-3.5" />
+                        <span>Tạm tắt thông báo</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="w-3.5 h-3.5" />
+                        <span>Bật thông báo trình duyệt</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
 

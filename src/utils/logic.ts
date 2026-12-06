@@ -885,3 +885,230 @@ export function getOptimizedCloudinaryThumbnailUrl(
   return url;
 }
 
+export interface BrowserPushNotificationCandidate {
+  key: string;
+  eventId: string;
+  title: string;
+  body: string;
+  category: 'registration_open' | 'checkin_open' | 'checkout_open' | 'milestone_review';
+}
+
+const PUSHED_NOTIFICATIONS_STORAGE_PREFIX = 'actvn_pushed_notifications_v1_';
+const PUSH_PREF_STORAGE_PREFIX = 'actvn_push_enabled_v1_';
+
+export function loadPushedNotificationKeys(studentCode: string): Set<string> {
+  if (typeof window === 'undefined' || !studentCode) return new Set();
+  try {
+    const raw = window.localStorage.getItem(
+      `${PUSHED_NOTIFICATIONS_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`
+    );
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return new Set();
+}
+
+export function savePushedNotificationKeys(studentCode: string, keys: Set<string>): void {
+  if (typeof window === 'undefined' || !studentCode) return;
+  try {
+    const arr = Array.from(keys).slice(-300);
+    window.localStorage.setItem(
+      `${PUSHED_NOTIFICATIONS_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`,
+      JSON.stringify(arr)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadBrowserNotificationEnabledPref(studentCode: string): boolean {
+  if (typeof window === 'undefined' || !studentCode) return true;
+  try {
+    const raw = window.localStorage.getItem(
+      `${PUSH_PREF_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`
+    );
+    if (raw === null) return true;
+    return raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function saveBrowserNotificationEnabledPref(studentCode: string, enabled: boolean): void {
+  if (typeof window === 'undefined' || !studentCode) return;
+  try {
+    window.localStorage.setItem(
+      `${PUSH_PREF_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`,
+      enabled ? 'true' : 'false'
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Thu thập danh sách thông báo đẩy trình duyệt (Browser Notification) cần phát cho sinh viên:
+ * 1. Mọi sự kiện sắp diễn ra / sự kiện mới trong học kỳ hiện tại khi đã mở cổng đăng ký (kể cả khi SV chưa đăng ký).
+ * 2. Sự kiện sinh viên đã đăng ký vừa mở cổng Check-in hoặc Check-out.
+ * 3. Kết quả Admin duyệt hoặc từ chối ảnh Check-in / Check-out của sinh viên.
+ */
+export function collectBrowserNotificationCandidates(params: {
+  events: EventDoc[];
+  myParticipations: ParticipationDoc[];
+  currentSemesterId: string;
+  alreadyNotifiedKeys: Set<string>;
+  now?: Date;
+}): BrowserPushNotificationCandidate[] {
+  const { events, myParticipations, currentSemesterId, alreadyNotifiedKeys } = params;
+  const now = params.now || new Date();
+  const candidates: BrowserPushNotificationCandidate[] = [];
+
+  const eventsById: Record<string, EventDoc> = {};
+  events.forEach((evt) => {
+    eventsById[evt.id] = evt;
+  });
+
+  const myPartByEventId: Record<string, ParticipationDoc> = {};
+  myParticipations.forEach((p) => {
+    myPartByEventId[p.eventId] = p;
+  });
+
+  // 1 & 2. Quét các sự kiện trong học kỳ hiện tại
+  for (const evt of events) {
+    if (currentSemesterId && evt.semesterId !== currentSemesterId) {
+      continue;
+    }
+
+    const myPart = myPartByEventId[evt.id];
+
+    // (A) Nhắc nhở khi sự kiện sắp diễn ra hoặc mới mở cổng đăng ký (mọi sự kiện kể cả chưa đăng ký)
+    if (evt.status === 'upcoming' || evt.status === 'ongoing') {
+      const regWin = evaluateEventRegistrationWindow(evt, now);
+      if (regWin.isOpen) {
+        const regKey = `reg_open:${evt.id}`;
+        if (!alreadyNotifiedKeys.has(regKey)) {
+          const isRegistered = Boolean(myPart);
+          candidates.push({
+            key: regKey,
+            eventId: evt.id,
+            title: isRegistered
+              ? `Sự kiện đã đăng ký sắp diễn ra: ${evt.title}`
+              : `Đã mở cổng đăng ký: ${evt.title}`,
+            body: isRegistered
+              ? `Bạn đã đăng ký "${evt.title}" (+${formatPoints(evt.points)} điểm, diễn ra ${formatDateVN(evt.eventDate, true)}). Hãy theo dõi giờ mở điểm danh!`
+              : `Sự kiện "${evt.title}" (+${formatPoints(evt.points)} điểm, diễn ra ${formatDateVN(evt.eventDate, true)}) đang mở cổng đăng ký (${regWin.label}).`,
+            category: 'registration_open',
+          });
+        }
+      }
+    }
+
+    // (B) Nhắc nhở sinh viên đã đăng ký khi sự kiện mở cổng Check-in hoặc Check-out
+    if (myPart && evt.status === 'ongoing') {
+      const ciWin = evaluateFlexibleWindow({
+        isToggleOpen: evt.isCheckInOpen,
+        startAt: evt.checkInStartAt,
+        endAt: evt.checkInEndAt,
+        durationMinutes: evt.checkInDurationMinutes,
+        defaultOpenWhenUndefined: false,
+        now,
+      });
+
+      if (
+        ciWin.isOpen &&
+        myPart.checkInStatus !== 'approved' &&
+        myPart.checkInStatus !== 'pending_review'
+      ) {
+        const ciKey = `checkin_open:${evt.id}`;
+        if (!alreadyNotifiedKeys.has(ciKey)) {
+          candidates.push({
+            key: ciKey,
+            eventId: evt.id,
+            title: `Đã mở cổng Check-in: ${evt.title}`,
+            body: `Sự kiện bạn đã đăng ký đang mở chụp ảnh Check-in (${ciWin.label}). Nhấn vào thông báo để điểm danh ngay!`,
+            category: 'checkin_open',
+          });
+        }
+      }
+
+      const coWin = evaluateFlexibleWindow({
+        isToggleOpen: evt.isCheckOutOpen,
+        startAt: evt.checkOutStartAt,
+        endAt: evt.checkOutEndAt,
+        durationMinutes: evt.checkOutDurationMinutes,
+        defaultOpenWhenUndefined: false,
+        now,
+      });
+
+      if (
+        coWin.isOpen &&
+        myPart.checkOutStatus !== 'approved' &&
+        myPart.checkOutStatus !== 'pending_review'
+      ) {
+        const coKey = `checkout_open:${evt.id}`;
+        if (!alreadyNotifiedKeys.has(coKey)) {
+          candidates.push({
+            key: coKey,
+            eventId: evt.id,
+            title: `Đã mở cổng Check-out: ${evt.title}`,
+            body: `Sự kiện bạn đã đăng ký đang mở chụp ảnh Check-out (${coWin.label}). Nhấn vào thông báo để điểm danh ngay!`,
+            category: 'checkout_open',
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Quét kết quả duyệt hoặc từ chối ảnh Check-in / Check-out của sinh viên
+  for (const myPart of myParticipations) {
+    const evt = eventsById[myPart.eventId];
+    if (!evt) continue;
+
+    if (myPart.checkInStatus === 'approved' || myPart.checkInStatus === 'rejected') {
+      const ciReviewKey = `checkin_review:${myPart.eventId}:${myPart.checkInStatus}:${myPart.checkInPhotoPublicId || myPart.checkInPhotoUrl || 'photo'}`;
+      if (!alreadyNotifiedKeys.has(ciReviewKey)) {
+        candidates.push({
+          key: ciReviewKey,
+          eventId: myPart.eventId,
+          title:
+            myPart.checkInStatus === 'approved'
+              ? `Ảnh Check-in đã được duyệt: ${evt.title}`
+              : `Ảnh Check-in bị từ chối: ${evt.title}`,
+          body:
+            myPart.checkInStatus === 'approved'
+              ? `Ảnh Check-in sự kiện "${evt.title}" của bạn đã được Admin phê duyệt.`
+              : `Ảnh Check-in sự kiện "${evt.title}" không hợp lệ. Vui lòng mở sự kiện để chụp lại ảnh mới!`,
+          category: 'milestone_review',
+        });
+      }
+    }
+
+    if (myPart.checkOutStatus === 'approved' || myPart.checkOutStatus === 'rejected') {
+      const coReviewKey = `checkout_review:${myPart.eventId}:${myPart.checkOutStatus}:${myPart.checkOutPhotoPublicId || myPart.checkOutPhotoUrl || 'photo'}`;
+      if (!alreadyNotifiedKeys.has(coReviewKey)) {
+        candidates.push({
+          key: coReviewKey,
+          eventId: myPart.eventId,
+          title:
+            myPart.checkOutStatus === 'approved'
+              ? `Ảnh Check-out đã được duyệt: ${evt.title}`
+              : `Ảnh Check-out bị từ chối: ${evt.title}`,
+          body:
+            myPart.checkOutStatus === 'approved'
+              ? `Ảnh Check-out sự kiện "${evt.title}" của bạn đã được Admin phê duyệt.`
+              : `Ảnh Check-out sự kiện "${evt.title}" không hợp lệ. Vui lòng mở sự kiện để chụp lại ảnh mới!`,
+          category: 'milestone_review',
+        });
+      }
+    }
+  }
+
+  return candidates;
+}
+
+
