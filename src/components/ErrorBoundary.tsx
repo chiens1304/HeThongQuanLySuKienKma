@@ -29,40 +29,17 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      let parsedError: Record<string, unknown> | null = null;
-      try {
-        parsedError = JSON.parse(this.state.errorMessage);
-      } catch {
-        parsedError = null;
-      }
-
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 text-red-600 mb-4">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h1 className="text-lg font-bold text-slate-900">
-                Gián đoạn truy cập dữ liệu hệ thống
-              </h1>
+        <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 shadow-sm text-center space-y-4">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] mx-auto">
+              <AlertTriangle className="w-6 h-6" />
             </div>
-            <p className="text-sm text-slate-600 mb-4 leading-relaxed">
-              Thao tác vừa thực hiện bị từ chối bởi quy tắc bảo mật hoặc kết nối cơ sở dữ liệu bị gián đoạn.
-            </p>
-            {parsedError ? (
-              <div className="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono overflow-x-auto mb-5 space-y-1">
-                <div>Thao tác: {String(parsedError.operationType || 'unknown')}</div>
-                <div>Đường dẫn: {String(parsedError.path || 'unknown')}</div>
-                <div>Chi tiết: {String(parsedError.error || '')}</div>
-              </div>
-            ) : (
-              <div className="bg-red-50 text-red-800 border border-red-200 rounded-xl p-3 text-xs font-mono mb-5 break-words">
-                {this.state.errorMessage}
-              </div>
-            )}
+            <h1 className="text-lg font-bold text-[#DC2626]">LỖI !</h1>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full h-11 bg-red-600 hover:bg-red-700 text-white font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full h-11 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Tải lại ứng dụng</span>

@@ -29,6 +29,7 @@ import {
   evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
+  formatUserFacingErrorMessage,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   loadBrowserNotificationEnabledPref,
@@ -412,9 +413,7 @@ export const StudentPortal: React.FC = () => {
       await registerForEvent(eventId);
       setRegisterSuccess('Đã đăng ký tham gia sự kiện thành công!');
     } catch (err: unknown) {
-      setRegisterError(
-        err instanceof Error ? err.message : 'Không thể đăng ký sự kiện.'
-      );
+      setRegisterError(formatUserFacingErrorMessage(err));
     } finally {
       setRegisteringEventId(null);
     }
@@ -472,7 +471,7 @@ export const StudentPortal: React.FC = () => {
       setNewPassword('');
       setConfirmNewPassword('');
     } catch (err: unknown) {
-      setPwError(err instanceof Error ? err.message : 'Không thể đổi mật khẩu.');
+      setPwError(formatUserFacingErrorMessage(err));
     } finally {
       setPwChanging(false);
     }

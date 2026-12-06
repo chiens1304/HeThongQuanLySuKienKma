@@ -8,7 +8,7 @@ import {
   SwitchCamera,
   X,
 } from 'lucide-react';
-import { buildWatermarkText } from '../../utils/logic';
+import { buildWatermarkText, formatUserFacingErrorMessage } from '../../utils/logic';
 
 export interface CapturedWatermarkPhoto {
   blob: Blob;
@@ -258,9 +258,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
     try {
       await onConfirmSubmit(capturedPhoto);
     } catch (err: unknown) {
-      setSubmitError(
-        err instanceof Error ? err.message : 'Không thể tải ảnh điểm danh lên hệ thống.'
-      );
+      setSubmitError(formatUserFacingErrorMessage(err));
     }
   };
 

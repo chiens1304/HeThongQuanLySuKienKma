@@ -1111,4 +1111,35 @@ export function collectBrowserNotificationCandidates(params: {
   return candidates;
 }
 
+/**
+ * Chuẩn hóa thông báo lỗi hiển thị cho người dùng:
+ * - Mọi lỗi kỹ thuật hệ thống, Firestore, JSON, biến môi trường, SDK hoặc mạng đều trả về đúng chuỗi "LỖI !"
+ * - Giữ nguyên các câu nhắc kiểm tra dữ liệu nhập liệu hợp lệ bằng tiếng Việt
+ */
+export function formatUserFacingErrorMessage(
+  error: unknown,
+  fallbackMessage: string = 'LỖI !'
+): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const trimmed = raw.trim();
+  if (!trimmed) return fallbackMessage;
+  if (trimmed === 'LỖI !') return 'LỖI !';
 
+  // Phát hiện chuỗi JSON hoặc thông số biến kỹ thuật / Firestore / SDK / môi trường
+  if (
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    /operationType|authInfo|Missing or insufficient permissions|FirebaseError|firestore\/|storage\/|VITE_|Cloudinary|secure_url|public_id|TypeError|ReferenceError|SyntaxError|NetworkError|Failed to fetch|Load failed|permission-denied|unauthenticated|internal/i.test(
+      trimmed
+    )
+  ) {
+    return 'LỖI !';
+  }
+
+  return trimmed;
+}

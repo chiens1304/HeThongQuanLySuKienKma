@@ -17,6 +17,7 @@ import {
   parseAttendanceSheetRows,
   getOptimizedCloudinaryThumbnailUrl,
   collectBrowserNotificationCandidates,
+  formatUserFacingErrorMessage,
 } from './logic';
 import {
   extractValidBearerToken,
@@ -463,4 +464,37 @@ test('collectBrowserNotificationCandidates detects open registration, open check
   assert.equal(batch2.length, 0);
 });
 
+test('formatUserFacingErrorMessage converts Firestore JSON and technical system errors to LỖI ! while preserving validation prompts', () => {
+  const firestoreJsonError = new Error(
+    JSON.stringify({
+      error: 'Missing or insufficient permissions.',
+      authInfo: { userId: 'uid_123', email: 'ct100110@actvn.edu.vn' },
+      operationType: 'create',
+      path: 'participations/evt_1_CT100110',
+    })
+  );
+  assert.equal(formatUserFacingErrorMessage(firestoreJsonError), 'LỖI !');
+  assert.equal(
+    formatUserFacingErrorMessage(new Error('FirebaseError: [code=permission-denied]')),
+    'LỖI !'
+  );
+  assert.equal(
+    formatUserFacingErrorMessage(
+      new Error('Missing VITE_CLOUDINARY_CLOUD_NAME environment variable')
+    ),
+    'LỖI !'
+  );
+  assert.equal(formatUserFacingErrorMessage(new Error('LỖI !')), 'LỖI !');
 
+  // Clean Vietnamese validation messages remain unchanged
+  assert.equal(
+    formatUserFacingErrorMessage(new Error('Vui lòng nhập mật khẩu hiện tại.')),
+    'Vui lòng nhập mật khẩu hiện tại.'
+  );
+  assert.equal(
+    formatUserFacingErrorMessage(
+      new Error('Mã sinh viên không hợp lệ (ví dụ hợp lệ: CT110159).')
+    ),
+    'Mã sinh viên không hợp lệ (ví dụ hợp lệ: CT110159).'
+  );
+});

@@ -86,7 +86,7 @@ export const OnboardingView: React.FC = () => {
               maxLength={120}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="Ví dụ: Nguyễn Văn An"
+              placeholder="Nguyễn Văn A"
               className="w-full h-11 px-3.5 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
             />
           </div>
@@ -105,7 +105,7 @@ export const OnboardingView: React.FC = () => {
               maxLength={50}
               value={className}
               onChange={(e) => setClassName(e.target.value.toUpperCase())}
-              placeholder="Ví dụ: CT7A, AT19B, DT6A"
+              placeholder="CT0A"
               className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
             />
           </div>

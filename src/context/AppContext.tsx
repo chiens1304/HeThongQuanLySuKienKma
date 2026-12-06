@@ -2188,9 +2188,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
 
     if (!cloudName || !uploadPreset) {
-      throw new Error(
-        'Chưa cấu hình biến môi trường Cloudinary (VITE_CLOUDINARY_CLOUD_NAME, VITE_CLOUDINARY_UPLOAD_PRESET).'
+      console.error(
+        'Missing Cloudinary env vars: VITE_CLOUDINARY_CLOUD_NAME, VITE_CLOUDINARY_UPLOAD_PRESET'
       );
+      throw new Error('LỖI !');
     }
 
     let secureUrl = '';
@@ -2216,17 +2217,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
 
       if (!uploadResponse.ok || !uploadData.secure_url || !uploadData.public_id) {
-        throw new Error(
-          uploadData.error?.message || 'Cloudinary không trả về secure_url và public_id.'
-        );
+        console.error('Cloudinary upload error:', uploadData.error?.message || uploadData);
+        throw new Error('LỖI !');
       }
 
       secureUrl = uploadData.secure_url;
       publicId = uploadData.public_id;
     } catch (uploadErr: unknown) {
-      const rawMsg =
-        uploadErr instanceof Error ? uploadErr.message : String(uploadErr || '');
-      throw new Error(`Không thể tải ảnh lên Cloudinary: ${rawMsg}`);
+      console.error('Cloudinary request failed:', uploadErr);
+      throw new Error('LỖI !');
     }
 
     // Nếu sinh viên đang gửi lại ảnh mới (trước đó đã có public_id cũ),

@@ -40,6 +40,7 @@ import {
   evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
+  formatUserFacingErrorMessage,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   isValidStudentCodeFormat,
@@ -391,9 +392,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       });
       setBannerMsg('Đã lưu cài đặt thời gian mở/đóng đăng ký sự kiện.');
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể lưu cài đặt đăng ký.'
-      );
+      setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
       setSavingRegSettings(false);
     }
@@ -432,9 +431,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
         `Đã lưu cài đặt cổng ${milestone === 'checkin' ? 'Check-in' : 'Check-out'}.`
       );
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể lưu cài đặt thời gian điểm danh.'
-      );
+      setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
       if (milestone === 'checkin') setSavingCiSettings(false);
       else setSavingCoSettings(false);
@@ -461,12 +458,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       setBannerMsg(
         decision === 'approved'
           ? `Đã duyệt ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
-          : `Đã từ chối và xóa ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} khỏi Storage cho SV ${studentCode}.`
+          : `Đã từ chối ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
       );
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể cập nhật trạng thái duyệt ảnh.'
-      );
+      setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
       setReviewingKey(null);
     }
@@ -487,9 +482,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
         );
       }
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể duyệt hàng loạt.'
-      );
+      setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
       setBatchApproving(false);
     }
@@ -583,9 +576,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       setManualNote('');
       setManualLevel('full');
     } catch (err: unknown) {
-      setManualError(
-        err instanceof Error ? err.message : 'Không thể lưu điểm danh thủ công.'
-      );
+      setManualError(formatUserFacingErrorMessage(err));
     } finally {
       setManualSaving(false);
     }
@@ -669,7 +660,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       setPreviewRows([]);
       setUploadedFileName(null);
     } catch (err: unknown) {
-      setExcelError(err instanceof Error ? err.message : 'Lỗi khi import dữ liệu.');
+      setExcelError(formatUserFacingErrorMessage(err));
     } finally {
       setExcelSaving(false);
     }
@@ -1333,7 +1324,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                             ) : ciStatus === 'rejected' ? (
                               <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>Đã từ chối (đã xóa ảnh)</span>
+                                <span>Đã từ chối</span>
                               </span>
                             ) : ciStatus === 'approved' ? (
                               <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
@@ -1413,7 +1404,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                             ) : coStatus === 'rejected' ? (
                               <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>Đã từ chối (đã xóa ảnh)</span>
+                                <span>Đã từ chối</span>
                               </span>
                             ) : coStatus === 'approved' ? (
                               <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
@@ -1588,58 +1579,37 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-slate-300">
-                Trạng thái mốc hiện tại:{' '}
-                <strong
-                  className={
-                    activeLightboxItem.milestoneStatus === 'approved'
-                      ? 'text-emerald-400'
-                      : activeLightboxItem.milestoneStatus === 'rejected'
-                      ? 'text-red-400'
-                      : 'text-amber-400'
-                  }
-                >
-                  {activeLightboxItem.milestoneStatus === 'approved'
-                    ? 'Đã duyệt'
-                    : activeLightboxItem.milestoneStatus === 'rejected'
-                    ? 'Đã từ chối'
-                    : 'Chờ duyệt'}
-                </strong>
-              </div>
+            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleReviewMilestone(
+                    activeLightboxItem.studentCode,
+                    activeLightboxItem.milestone,
+                    'rejected'
+                  );
+                  setLightboxIndex(null);
+                }}
+                className="h-10 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Từ chối</span>
+              </button>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await handleReviewMilestone(
-                      activeLightboxItem.studentCode,
-                      activeLightboxItem.milestone,
-                      'rejected'
-                    );
-                    setLightboxIndex(null);
-                  }}
-                  className="h-10 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <XCircle className="w-4 h-4" />
-                  <span>Từ chối & Xóa ảnh khỏi Cloudinary</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await handleReviewMilestone(
-                      activeLightboxItem.studentCode,
-                      activeLightboxItem.milestone,
-                      'approved'
-                    );
-                  }}
-                  className="h-10 px-5 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Duyệt ảnh này</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleReviewMilestone(
+                    activeLightboxItem.studentCode,
+                    activeLightboxItem.milestone,
+                    'approved'
+                  );
+                }}
+                className="h-10 px-5 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Duyệt</span>
+              </button>
             </div>
           </div>
         </div>

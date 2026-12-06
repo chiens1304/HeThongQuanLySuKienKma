@@ -223,7 +223,7 @@ export const LoginView: React.FC = () => {
                       setEmail(e.target.value);
                       setLocalError(null);
                     }}
-                    placeholder="ct110159@actvn.edu.vn"
+                    placeholder="CT000000@actvn.edu.vn"
                     className="w-full h-11 px-3.5 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
@@ -350,7 +350,7 @@ export const LoginView: React.FC = () => {
                       setEmail(e.target.value);
                       setLocalError(null);
                     }}
-                    placeholder="ct110159@actvn.edu.vn"
+                    placeholder="CT000000@actvn.edu.vn"
                     className="w-full h-11 px-3.5 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
@@ -372,7 +372,7 @@ export const LoginView: React.FC = () => {
                         setFullName(e.target.value);
                         setLocalError(null);
                       }}
-                      placeholder="Nguyễn Văn An"
+                      placeholder="Nguyễn Văn A"
                       className="w-full h-11 px-3.5 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                     />
                   </div>
@@ -393,7 +393,7 @@ export const LoginView: React.FC = () => {
                         setClassName(e.target.value.toUpperCase());
                         setLocalError(null);
                       }}
-                      placeholder="CT7A, AT19B..."
+                      placeholder="CT0A"
                       className="w-full h-11 px-3.5 text-sm font-mono uppercase bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                     />
                   </div>
@@ -547,7 +547,7 @@ export const LoginView: React.FC = () => {
                       setEmail(e.target.value);
                       setLocalError(null);
                     }}
-                    placeholder="ct110159@actvn.edu.vn"
+                    placeholder="CT000000@actvn.edu.vn"
                     className="w-full h-11 px-3.5 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
