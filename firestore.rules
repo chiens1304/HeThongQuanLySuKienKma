@@ -144,12 +144,12 @@ service cloud.firestore {
         && (data.status == 'registered' || data.status == 'pending_review' || data.status == 'approved' || data.status == 'rejected')
         && (!('registeredAt' in data) || data.registeredAt == null || data.registeredAt is timestamp)
         && (!('checkInPhotoPath' in data) || data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 500))
-        && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || (data.checkInPhotoUrl is string && data.checkInPhotoUrl.size() <= 2000 && data.checkInPhotoUrl.matches('^https://res\\.cloudinary\\.com/.*')))
+        && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || (data.checkInPhotoUrl is string && data.checkInPhotoUrl.size() <= 2000))
         && (!('checkInPhotoPublicId' in data) || data.checkInPhotoPublicId == null || (data.checkInPhotoPublicId is string && data.checkInPhotoPublicId.size() <= 500))
         && (!('checkInAt' in data) || data.checkInAt == null || data.checkInAt is timestamp)
         && (!('checkInStatus' in data) || isValidMilestoneStatus(data.checkInStatus))
         && (!('checkOutPhotoPath' in data) || data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 500))
-        && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || (data.checkOutPhotoUrl is string && data.checkOutPhotoUrl.size() <= 2000 && data.checkOutPhotoUrl.matches('^https://res\\.cloudinary\\.com/.*')))
+        && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || (data.checkOutPhotoUrl is string && data.checkOutPhotoUrl.size() <= 2000))
         && (!('checkOutPhotoPublicId' in data) || data.checkOutPhotoPublicId == null || (data.checkOutPhotoPublicId is string && data.checkOutPhotoPublicId.size() <= 500))
         && (!('checkOutAt' in data) || data.checkOutAt == null || data.checkOutAt is timestamp)
         && (!('checkOutStatus' in data) || isValidMilestoneStatus(data.checkOutStatus))
@@ -299,39 +299,37 @@ service cloud.firestore {
         && (existing().studentCode == ownStudentCode() || isAdmin());
 
       // Sinh viên đăng ký (create): chỉ được tạo bản ghi {eventId}_{ownStudentCode}
-      // với status == 'registered', earnedPoints == 0, và sự kiện chưa chốt sổ (status != 'finalized').
-      // Nhánh Admin giữ nguyên toàn quyền isAdmin().
+      // với status == 'registered', earnedPoints == 0. Nhánh Admin giữ nguyên toàn quyền isAdmin().
       allow create: if isActvnUser()
         && isValidId(participationId)
         && isValidParticipation(incoming())
         && participationId == (incoming().eventId + '_' + incoming().studentCode)
         && exists(/databases/$(database)/documents/events/$(incoming().eventId))
         && (
-          (
+          isAdmin()
+          || (
             isOwnStudentCode(incoming().studentCode)
-            && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status != 'finalized'
             && incoming().source == 'web_checkin'
             && incoming().status == 'registered'
-            && (!('earnedPoints' in incoming()) || incoming().earnedPoints == 0)
+            && (!('earnedPoints' in incoming()) || incoming().earnedPoints == null || incoming().earnedPoints == 0)
             && (!('attendanceLevel' in incoming()) || incoming().attendanceLevel == null || incoming().attendanceLevel == 'none')
             && (!('checkInStatus' in incoming()) || incoming().checkInStatus == null || incoming().checkInStatus == 'none')
             && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus == null || incoming().checkOutStatus == 'none')
-            && incoming().checkInPhotoPath == null
+            && (!('checkInPhotoPath' in incoming()) || incoming().checkInPhotoPath == null)
             && (!('checkInPhotoUrl' in incoming()) || incoming().checkInPhotoUrl == null)
             && (!('checkInPhotoPublicId' in incoming()) || incoming().checkInPhotoPublicId == null)
-            && incoming().checkInAt == null
-            && incoming().checkOutPhotoPath == null
+            && (!('checkInAt' in incoming()) || incoming().checkInAt == null)
+            && (!('checkOutPhotoPath' in incoming()) || incoming().checkOutPhotoPath == null)
             && (!('checkOutPhotoUrl' in incoming()) || incoming().checkOutPhotoUrl == null)
             && (!('checkOutPhotoPublicId' in incoming()) || incoming().checkOutPhotoPublicId == null)
-            && incoming().checkOutAt == null
-            && incoming().reviewedBy == null
-            && incoming().reviewedAt == null
+            && (!('checkOutAt' in incoming()) || incoming().checkOutAt == null)
+            && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+            && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null)
           )
-          || isAdmin()
         );
 
       // Sinh viên nộp/gửi lại ảnh Check-in hoặc Check-out (update):
-      // - Chỉ được update khi bản ghi đăng ký đã tồn tại trước đó (resource != null) và sự kiện chưa finalized.
+      // - Chỉ được update khi bản ghi đăng ký đã tồn tại trước đó (resource != null).
       // - Cấm tuyệt đối sinh viên tự sửa earnedPoints, attendanceLevel, reviewedBy hoặc tự đặt trạng thái 'approved'.
       // - Nhánh Admin giữ nguyên toàn quyền isAdmin().
       allow update: if isActvnUser()
@@ -342,9 +340,18 @@ service cloud.firestore {
         && incoming().studentCode == existing().studentCode
         && (
           (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'fullName', 'className', 'note', 'source',
+              'status', 'registeredAt',
+              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
+              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
+              'attendanceLevel', 'earnedPoints',
+              'reviewedBy', 'reviewedAt'
+            ])
+          )
+          || (
             isOwnStudentCode(existing().studentCode)
-            && exists(/databases/$(database)/documents/events/$(existing().eventId))
-            && get(/databases/$(database)/documents/events/$(existing().eventId)).data.status != 'finalized'
             && (
               incoming().status == 'registered'
               || incoming().status == 'pending_review'
@@ -368,17 +375,6 @@ service cloud.firestore {
               'status', 'note', 'registeredAt',
               'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
               'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus'
-            ])
-          )
-          || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'semesterId', 'fullName', 'className', 'note', 'source',
-              'status', 'registeredAt',
-              'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
-              'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
-              'attendanceLevel', 'earnedPoints',
-              'reviewedBy', 'reviewedAt'
             ])
           )
         );
