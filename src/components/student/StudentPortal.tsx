@@ -114,6 +114,46 @@ export const StudentPortal: React.FC = () => {
     }
   }, [studentCode]);
 
+  useEffect(() => {
+    if (!isBrowserNotificationSupported) return;
+
+    const syncPermissionState = () => {
+      const currentPerm = window.Notification.permission;
+      setNotificationPermission(currentPerm);
+      if (currentPerm === 'granted') {
+        setIsPushEnabled(true);
+        if (studentCode) {
+          saveBrowserNotificationEnabledPref(studentCode, true);
+        }
+      }
+    };
+
+    syncPermissionState();
+    window.addEventListener('focus', syncPermissionState);
+
+    let permStatus: PermissionStatus | null = null;
+    if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
+      navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((status) => {
+          permStatus = status;
+          status.onchange = () => {
+            syncPermissionState();
+          };
+        })
+        .catch(() => {
+          // Ignore if Permissions API not supported for notifications
+        });
+    }
+
+    return () => {
+      window.removeEventListener('focus', syncPermissionState);
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
+    };
+  }, [isBrowserNotificationSupported, studentCode]);
+
   const eventsById = useMemo(() => {
     const map: Record<string, EventDoc> = {};
     events.forEach((e) => {
@@ -526,63 +566,44 @@ export const StudentPortal: React.FC = () => {
                 ))}
               </div>
 
-              {/* Thanh điều khiển Thông báo đẩy trình duyệt (Browser Notification) */}
-              <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  {notificationPermission === 'granted' && isPushEnabled ? (
-                    <Bell className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
+              {/* Chỉ hiển thị phần giải thích và nút bật khi trình duyệt chưa cho phép thông báo */}
+              {!(notificationPermission === 'granted' && isPushEnabled) && (
+                <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
                     <BellOff className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-800">
-                      {!isBrowserNotificationSupported
-                        ? 'Trình duyệt không hỗ trợ thông báo đẩy'
-                        : notificationPermission === 'denied'
-                          ? 'Thông báo đẩy trình duyệt đang bị chặn'
-                          : notificationPermission === 'granted' && isPushEnabled
-                            ? 'Đang bật thông báo đẩy trình duyệt'
-                            : notificationPermission === 'granted' && !isPushEnabled
-                              ? 'Đang tạm tắt thông báo đẩy trình duyệt'
-                              : 'Thông báo đẩy nhắc nhở sự kiện qua trình duyệt'}
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                      {notificationPermission === 'denied'
-                        ? 'Mở khóa quyền Thông báo trên thanh địa chỉ trình duyệt để nhận nhắc nhở khi mở cổng đăng ký, mở Check-in/out và duyệt ảnh.'
-                        : 'Tự động thông báo khi sự kiện mở cổng đăng ký, mở Check-in/Check-out hoặc có kết quả duyệt ảnh điểm danh.'}
-                    </p>
-                    {pushFeedbackMessage && (
-                      <p className="text-xs font-medium text-emerald-700 mt-1">
-                        {pushFeedbackMessage}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800">
+                        {!isBrowserNotificationSupported
+                          ? 'Trình duyệt không hỗ trợ thông báo đẩy'
+                          : notificationPermission === 'denied'
+                            ? 'Thông báo đẩy trình duyệt đang bị chặn'
+                            : 'Thông báo đẩy nhắc nhở sự kiện qua trình duyệt'}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        {notificationPermission === 'denied'
+                          ? 'Mở khóa quyền Thông báo trên thanh địa chỉ trình duyệt để nhận nhắc nhở khi mở cổng đăng ký, mở Check-in/out và duyệt ảnh.'
+                          : 'Tự động thông báo khi sự kiện mở cổng đăng ký, mở Check-in/Check-out hoặc có kết quả duyệt ảnh điểm danh.'}
                       </p>
-                    )}
+                      {pushFeedbackMessage && (
+                        <p className="text-xs font-medium text-emerald-700 mt-1">
+                          {pushFeedbackMessage}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {isBrowserNotificationSupported && (
-                  <button
-                    type="button"
-                    onClick={handleRequestOrToggleBrowserPush}
-                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
-                      notificationPermission === 'granted' && isPushEnabled
-                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                        : 'bg-orange-500 hover:bg-orange-600 text-white'
-                    }`}
-                  >
-                    {notificationPermission === 'granted' && isPushEnabled ? (
-                      <>
-                        <BellOff className="w-3.5 h-3.5" />
-                        <span>Tạm tắt thông báo</span>
-                      </>
-                    ) : (
-                      <>
-                        <Bell className="w-3.5 h-3.5" />
-                        <span>Bật thông báo trình duyệt</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
+                  {isBrowserNotificationSupported && (
+                    <button
+                      type="button"
+                      onClick={handleRequestOrToggleBrowserPush}
+                      className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      <span>Bật thông báo trình duyệt</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {filteredEvents.length === 0 ? (
