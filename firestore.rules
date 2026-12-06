@@ -122,44 +122,30 @@ service cloud.firestore {
     }
 
     function isValidCloudinaryPhotoUrl(url) {
-      return url == null || (
-        url is string
+      return url is string
         && url.size() <= 2000
-        && url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/image/upload/.*')
-      );
+        && url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/image/upload/.*');
     }
 
     function isValidActvnPhotoPublicId(pid) {
-      return pid == null || (
-        pid is string
+      return pid is string
         && pid.size() <= 500
-        && pid.matches('^actvn_events/[a-zA-Z0-9_\\-/]+$')
-      );
+        && pid.matches('^actvn_events/[a-zA-Z0-9_/\\-]+$');
     }
 
-    function getEventData(eventId) {
-      return get(/databases/$(database)/documents/events/$(eventId)).data;
+    function isEventRegistrationOpenForStudent(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data.get('status', 'upcoming') != 'finalized'
+        && get(/databases/$(database)/documents/events/$(eventId)).data.get('isRegistrationOpen', true) == true;
     }
 
-    function isEventRegistrationOpenForStudent(evt) {
-      return evt.status != 'finalized'
-        && ('isRegistrationOpen' in evt && evt.isRegistrationOpen == true)
-        && (!('registrationStartAt' in evt) || evt.registrationStartAt == null || request.time >= evt.registrationStartAt)
-        && (!('registrationEndAt' in evt) || evt.registrationEndAt == null || request.time <= evt.registrationEndAt);
+    function isEventCheckInOpenForStudent(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data.get('status', 'upcoming') != 'finalized'
+        && get(/databases/$(database)/documents/events/$(eventId)).data.get('isCheckInOpen', false) == true;
     }
 
-    function isEventCheckInOpenForStudent(evt) {
-      return evt.status != 'finalized'
-        && evt.isCheckInOpen == true
-        && (!('checkInStartAt' in evt) || evt.checkInStartAt == null || request.time >= evt.checkInStartAt)
-        && (!('checkInEndAt' in evt) || evt.checkInEndAt == null || request.time <= evt.checkInEndAt);
-    }
-
-    function isEventCheckOutOpenForStudent(evt) {
-      return evt.status != 'finalized'
-        && evt.isCheckOutOpen == true
-        && (!('checkOutStartAt' in evt) || evt.checkOutStartAt == null || request.time >= evt.checkOutStartAt)
-        && (!('checkOutEndAt' in evt) || evt.checkOutEndAt == null || request.time <= evt.checkOutEndAt);
+    function isEventCheckOutOpenForStudent(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data.get('status', 'upcoming') != 'finalized'
+        && get(/databases/$(database)/documents/events/$(eventId)).data.get('isCheckOutOpen', false) == true;
     }
 
     function isCheckInMilestoneChanged() {
@@ -196,14 +182,14 @@ service cloud.firestore {
         && (data.source == 'excel_import' || data.source == 'manual' || data.source == 'web_checkin')
         && (data.status == 'registered' || data.status == 'pending_review' || data.status == 'approved' || data.status == 'rejected')
         && (!('registeredAt' in data) || data.registeredAt == null || data.registeredAt is timestamp)
-        && (!('checkInPhotoPath' in data) || isValidActvnPhotoPublicId(data.checkInPhotoPath))
-        && (!('checkInPhotoUrl' in data) || isValidCloudinaryPhotoUrl(data.checkInPhotoUrl))
-        && (!('checkInPhotoPublicId' in data) || isValidActvnPhotoPublicId(data.checkInPhotoPublicId))
+        && (!('checkInPhotoPath' in data) || data.checkInPhotoPath == null || isValidActvnPhotoPublicId(data.checkInPhotoPath))
+        && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || isValidCloudinaryPhotoUrl(data.checkInPhotoUrl))
+        && (!('checkInPhotoPublicId' in data) || data.checkInPhotoPublicId == null || isValidActvnPhotoPublicId(data.checkInPhotoPublicId))
         && (!('checkInAt' in data) || data.checkInAt == null || data.checkInAt is timestamp)
         && (!('checkInStatus' in data) || isValidMilestoneStatus(data.checkInStatus))
-        && (!('checkOutPhotoPath' in data) || isValidActvnPhotoPublicId(data.checkOutPhotoPath))
-        && (!('checkOutPhotoUrl' in data) || isValidCloudinaryPhotoUrl(data.checkOutPhotoUrl))
-        && (!('checkOutPhotoPublicId' in data) || isValidActvnPhotoPublicId(data.checkOutPhotoPublicId))
+        && (!('checkOutPhotoPath' in data) || data.checkOutPhotoPath == null || isValidActvnPhotoPublicId(data.checkOutPhotoPath))
+        && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || isValidCloudinaryPhotoUrl(data.checkOutPhotoUrl))
+        && (!('checkOutPhotoPublicId' in data) || data.checkOutPhotoPublicId == null || isValidActvnPhotoPublicId(data.checkOutPhotoPublicId))
         && (!('checkOutAt' in data) || data.checkOutAt == null || data.checkOutAt is timestamp)
         && (!('checkOutStatus' in data) || isValidMilestoneStatus(data.checkOutStatus))
         && (!('attendanceLevel' in data) || isValidAttendanceLevel(data.attendanceLevel))
@@ -354,23 +340,22 @@ service cloud.firestore {
       // Sinh viên đăng ký (create): chỉ được tạo bản ghi {eventId}_{ownStudentCode}
       // với status == 'registered', earnedPoints == 0, registeredAt == request.time,
       // và sự kiện đang mở cổng đăng ký (chưa chốt sổ).
+      // Nhánh Admin giữ nguyên toàn quyền isAdmin().
       allow create: if isActvnUser()
         && isValidId(participationId)
         && isValidParticipation(incoming())
         && participationId == (incoming().eventId + '_' + incoming().studentCode)
         && exists(/databases/$(database)/documents/events/$(incoming().eventId))
         && (
-          (
-            isAdmin()
-            && incoming().reviewedAt == request.time
-          )
+          isAdmin()
           || (
             isOwnStudentCode(incoming().studentCode)
-            && isEventRegistrationOpenForStudent(getEventData(incoming().eventId))
+            && isEventRegistrationOpenForStudent(incoming().eventId)
+            && incoming().registeredAt is timestamp
             && incoming().registeredAt == request.time
             && incoming().source == 'web_checkin'
             && incoming().status == 'registered'
-            && ('earnedPoints' in incoming() && incoming().earnedPoints == 0)
+            && (!('earnedPoints' in incoming()) || incoming().earnedPoints == null || incoming().earnedPoints == 0)
             && (!('attendanceLevel' in incoming()) || incoming().attendanceLevel == null || incoming().attendanceLevel == 'none')
             && (!('checkInStatus' in incoming()) || incoming().checkInStatus == null || incoming().checkInStatus == 'none')
             && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus == null || incoming().checkOutStatus == 'none')
@@ -392,6 +377,7 @@ service cloud.firestore {
       // - Nếu thay đổi mốc Check-in: cổng Check-in phải đang mở, mốc Check-in chưa được 'approved', và checkInAt == request.time.
       // - Nếu thay đổi mốc Check-out: cổng Check-out phải đang mở, mốc Check-out chưa được 'approved', và checkOutAt == request.time.
       // - Cấm tuyệt đối sinh viên tự sửa earnedPoints, attendanceLevel, reviewedBy hoặc tự đặt trạng thái 'approved'.
+      // - Nhánh Admin giữ nguyên toàn quyền isAdmin().
       allow update: if isActvnUser()
         && isValidId(participationId)
         && isValidParticipation(incoming())
@@ -401,7 +387,6 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().reviewedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'semesterId', 'fullName', 'className', 'note', 'source',
               'status', 'registeredAt',
@@ -413,21 +398,24 @@ service cloud.firestore {
           )
           || (
             isOwnStudentCode(existing().studentCode)
-            && getEventData(existing().eventId).status != 'finalized'
+            && exists(/databases/$(database)/documents/events/$(existing().eventId))
+            && get(/databases/$(database)/documents/events/$(existing().eventId)).data.get('status', 'upcoming') != 'finalized'
             && (isCheckInMilestoneChanged() || isCheckOutMilestoneChanged())
             && (
               !isCheckInMilestoneChanged()
               || (
-                (!('checkInStatus' in existing()) || existing().checkInStatus != 'approved')
-                && isEventCheckInOpenForStudent(getEventData(existing().eventId))
+                (!('checkInStatus' in existing()) || existing().checkInStatus == null || existing().checkInStatus != 'approved')
+                && isEventCheckInOpenForStudent(existing().eventId)
+                && incoming().checkInAt is timestamp
                 && incoming().checkInAt == request.time
               )
             )
             && (
               !isCheckOutMilestoneChanged()
               || (
-                (!('checkOutStatus' in existing()) || existing().checkOutStatus != 'approved')
-                && isEventCheckOutOpenForStudent(getEventData(existing().eventId))
+                (!('checkOutStatus' in existing()) || existing().checkOutStatus == null || existing().checkOutStatus != 'approved')
+                && isEventCheckOutOpenForStudent(existing().eventId)
+                && incoming().checkOutAt is timestamp
                 && incoming().checkOutAt == request.time
               )
             )

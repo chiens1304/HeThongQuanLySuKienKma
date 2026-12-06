@@ -676,9 +676,15 @@ export const AdminSemestersEvents: React.FC = () => {
                       if (!editingEvent && val) {
                         const d = new Date(val);
                         if (!Number.isNaN(d.getTime())) {
-                          setRegEndStr(
-                            toDatetimeLocalInputString(computeDefaultRegistrationEndAt(d))
-                          );
+                          const defaultEnd = computeDefaultRegistrationEndAt(d);
+                          const now = new Date();
+                          const safeEnd =
+                            defaultEnd.getTime() > now.getTime()
+                              ? defaultEnd
+                              : d.getTime() > now.getTime()
+                              ? d
+                              : new Date(now.getTime() + 12 * 60 * 60 * 1000);
+                          setRegEndStr(toDatetimeLocalInputString(safeEnd));
                         }
                       }
                     }}
