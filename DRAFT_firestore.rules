@@ -124,9 +124,7 @@ service cloud.firestore {
     function isValidParticipation(data) {
       return data.keys().hasAll([
           'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
-          'note', 'source', 'status',
-          'checkInPhotoPath', 'checkInAt', 'checkOutPhotoPath', 'checkOutAt',
-          'reviewedBy', 'reviewedAt'
+          'note', 'source', 'status'
         ])
         && data.keys().hasOnly([
           'eventId', 'semesterId', 'studentCode', 'fullName', 'className',
@@ -145,20 +143,20 @@ service cloud.firestore {
         && (data.source == 'excel_import' || data.source == 'manual' || data.source == 'web_checkin')
         && (data.status == 'registered' || data.status == 'pending_review' || data.status == 'approved' || data.status == 'rejected')
         && (!('registeredAt' in data) || data.registeredAt == null || data.registeredAt is timestamp)
-        && (data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 300))
+        && (!('checkInPhotoPath' in data) || data.checkInPhotoPath == null || (data.checkInPhotoPath is string && data.checkInPhotoPath.size() <= 500))
         && (!('checkInPhotoUrl' in data) || data.checkInPhotoUrl == null || (data.checkInPhotoUrl is string && data.checkInPhotoUrl.size() <= 2000))
         && (!('checkInPhotoPublicId' in data) || data.checkInPhotoPublicId == null || (data.checkInPhotoPublicId is string && data.checkInPhotoPublicId.size() <= 500))
-        && (data.checkInAt == null || data.checkInAt is timestamp)
+        && (!('checkInAt' in data) || data.checkInAt == null || data.checkInAt is timestamp)
         && (!('checkInStatus' in data) || isValidMilestoneStatus(data.checkInStatus))
-        && (data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 300))
+        && (!('checkOutPhotoPath' in data) || data.checkOutPhotoPath == null || (data.checkOutPhotoPath is string && data.checkOutPhotoPath.size() <= 500))
         && (!('checkOutPhotoUrl' in data) || data.checkOutPhotoUrl == null || (data.checkOutPhotoUrl is string && data.checkOutPhotoUrl.size() <= 2000))
         && (!('checkOutPhotoPublicId' in data) || data.checkOutPhotoPublicId == null || (data.checkOutPhotoPublicId is string && data.checkOutPhotoPublicId.size() <= 500))
-        && (data.checkOutAt == null || data.checkOutAt is timestamp)
+        && (!('checkOutAt' in data) || data.checkOutAt == null || data.checkOutAt is timestamp)
         && (!('checkOutStatus' in data) || isValidMilestoneStatus(data.checkOutStatus))
         && (!('attendanceLevel' in data) || isValidAttendanceLevel(data.attendanceLevel))
         && (!('earnedPoints' in data) || data.earnedPoints == null || ((data.earnedPoints is int || data.earnedPoints is float) && data.earnedPoints >= 0 && data.earnedPoints <= 1000))
-        && (data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 64))
-        && (data.reviewedAt == null || data.reviewedAt is timestamp);
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 64))
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp);
     }
 
     // 4. Collection Rules
@@ -356,18 +354,25 @@ service cloud.firestore {
           )
           || (
             isOwnStudentCode(existing().studentCode)
-            && incoming().status != 'approved'
-            && (incoming().status == 'registered' || incoming().status == 'pending_review')
-            && (!('checkInStatus' in incoming()) || incoming().checkInStatus != 'approved')
-            && (!('checkOutStatus' in incoming()) || incoming().checkOutStatus != 'approved')
             && (
-              (!('checkInStatus' in incoming()) || !('checkInStatus' in existing()) || incoming().checkInStatus == existing().checkInStatus || incoming().checkInStatus == 'pending_review')
-              && (!('checkOutStatus' in incoming()) || !('checkOutStatus' in existing()) || incoming().checkOutStatus == existing().checkOutStatus || incoming().checkOutStatus == 'pending_review')
+              incoming().status == 'registered'
+              || incoming().status == 'pending_review'
+              || incoming().status == existing().status
             )
-            && (!('earnedPoints' in incoming()) || ('earnedPoints' in existing() && incoming().earnedPoints == existing().earnedPoints) || (!('earnedPoints' in existing()) && incoming().earnedPoints == 0))
-            && (!('attendanceLevel' in incoming()) || ('attendanceLevel' in existing() && incoming().attendanceLevel == existing().attendanceLevel) || (!('attendanceLevel' in existing()) && (incoming().attendanceLevel == null || incoming().attendanceLevel == 'none')))
-            && incoming().reviewedBy == existing().reviewedBy
-            && incoming().reviewedAt == existing().reviewedAt
+            && (
+              !('checkInStatus' in incoming())
+              || incoming().checkInStatus == null
+              || incoming().checkInStatus == 'none'
+              || incoming().checkInStatus == 'pending_review'
+              || ('checkInStatus' in existing() && incoming().checkInStatus == existing().checkInStatus)
+            )
+            && (
+              !('checkOutStatus' in incoming())
+              || incoming().checkOutStatus == null
+              || incoming().checkOutStatus == 'none'
+              || incoming().checkOutStatus == 'pending_review'
+              || ('checkOutStatus' in existing() && incoming().checkOutStatus == existing().checkOutStatus)
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'note',
               'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',

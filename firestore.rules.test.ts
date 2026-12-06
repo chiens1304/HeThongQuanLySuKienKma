@@ -65,13 +65,16 @@ test('Phase 0 Dirty Dozen security rules invariants verification', () => {
     'Student create participation must strictly enforce status == registered and earnedPoints == 0'
   );
 
-  // 8. Phase 2: Student participation update forbids self-approval and protects earnedPoints/attendanceLevel
+  // 8. Phase 2: Student participation update forbids self-approval, allows check-out when check-in is already approved, and supports int/float points
   assert.ok(
-    firestoreRules.includes("incoming().status != 'approved'") &&
-      firestoreRules.includes("incoming().checkInStatus != 'approved'") &&
-      firestoreRules.includes("incoming().checkOutStatus != 'approved'") &&
+    firestoreRules.includes("incoming().status == 'pending_review'") &&
+      firestoreRules.includes("incoming().status == existing().status") &&
+      firestoreRules.includes("incoming().checkInStatus == 'pending_review'") &&
+      firestoreRules.includes("incoming().checkInStatus == existing().checkInStatus") &&
+      firestoreRules.includes("incoming().checkOutStatus == 'pending_review'") &&
+      firestoreRules.includes("incoming().checkOutStatus == existing().checkOutStatus") &&
       firestoreRules.includes('data.earnedPoints is int || data.earnedPoints is float'),
-    'Student update participation must forbid self-approval and earnedPoints must support int or float'
+    'Student update participation must forbid self-approval, preserve existing milestone approval on the other milestone, and earnedPoints must support int or float'
   );
 
   // 9. Phase 2: Storage rules must only allow checkin.jpg or checkout.jpg, < 500KB, and avoid /databases/(default)

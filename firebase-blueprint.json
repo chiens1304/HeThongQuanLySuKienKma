@@ -326,13 +326,7 @@
         "className",
         "note",
         "source",
-        "status",
-        "checkInPhotoPath",
-        "checkInAt",
-        "checkOutPhotoPath",
-        "checkOutAt",
-        "reviewedBy",
-        "reviewedAt"
+        "status"
       ]
     }
   },
