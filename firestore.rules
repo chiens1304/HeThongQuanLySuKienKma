@@ -157,8 +157,30 @@ service cloud.firestore {
         && d.get('reviewedAt', null) == null;
     }
 
+    function isGateOpenAtServerTime(isOpen, startAt, endAt) {
+      return isOpen == true
+        || (startAt is timestamp && request.time >= startAt && (endAt == null || request.time <= endAt));
+    }
+
     function isStudentUpdateParticipation(d, ex) {
+      let ev = get(/databases/$(database)/documents/events/$(ex.eventId)).data;
+      let ciChanged = d.get('checkInPhotoUrl', null) != ex.get('checkInPhotoUrl', null)
+        || d.get('checkInAt', null) != ex.get('checkInAt', null)
+        || d.get('checkInStatus', null) != ex.get('checkInStatus', null);
+      let coChanged = d.get('checkOutPhotoUrl', null) != ex.get('checkOutPhotoUrl', null)
+        || d.get('checkOutAt', null) != ex.get('checkOutAt', null)
+        || d.get('checkOutStatus', null) != ex.get('checkOutStatus', null);
       return isOwnCode(ex.studentCode)
+        && ev.status != 'finalized'
+        && (ciChanged || coChanged)
+        && (!ciChanged || (
+          isGateOpenAtServerTime(ev.isCheckInOpen, ev.get('checkInStartAt', null), ev.get('checkInEndAt', null))
+          && d.checkInAt == request.time
+        ))
+        && (!coChanged || (
+          isGateOpenAtServerTime(ev.isCheckOutOpen, ev.get('checkOutStartAt', null), ev.get('checkOutEndAt', null))
+          && d.checkOutAt == request.time
+        ))
         && (d.status in ['registered', 'pending_review'] || d.status == ex.status)
         && (d.get('checkInStatus', null) in [null, 'none', 'pending_review'] || d.get('checkInStatus', null) == ex.get('checkInStatus', null))
         && (d.get('checkOutStatus', null) in [null, 'none', 'pending_review'] || d.get('checkOutStatus', null) == ex.get('checkOutStatus', null))

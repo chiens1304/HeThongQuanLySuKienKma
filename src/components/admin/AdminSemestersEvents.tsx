@@ -18,9 +18,11 @@ import {
   computeImagesExpireAt,
   formatDateVN,
   formatPoints,
+  getEffectiveEventStatus,
   toDateObject,
   toDatetimeLocalInputString,
 } from '../../utils/logic';
+import { useServerClock } from '../../utils/serverClock';
 import { AdminEventRosterPage } from './AdminEventRosterPage';
 
 const STATUS_NAMES: Record<EventStatus, { label: string; tone: string }> = {
@@ -44,6 +46,7 @@ export const AdminSemestersEvents: React.FC = () => {
     deleteEvent,
     finalizeEvent,
   } = useApp();
+  const serverNow = useServerClock();
 
   // State mở trang toàn màn hình "Quản lý danh sách" cho sự kiện đang chọn
   const [rosterEventId, setRosterEventId] = useState<string | null>(null);
@@ -123,14 +126,14 @@ export const AdminSemestersEvents: React.FC = () => {
     setEditingEvent(null);
     setEventTitle('');
     setEventSemesterId(selectedSemesterId || semesters[0]?.id || '');
-    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const tomorrow = new Date(serverNow.getTime() + 24 * 60 * 60 * 1000);
     tomorrow.setHours(8, 0, 0, 0);
     setEventDateStr(toDatetimeLocalInputString(tomorrow));
     setEventPoints('5');
     setEventStatus('upcoming');
     setEventDescription('');
     setIsRegistrationOpen(true);
-    setRegStartStr(toDatetimeLocalInputString(new Date()));
+    setRegStartStr(toDatetimeLocalInputString(serverNow));
     setRegEndStr(
       toDatetimeLocalInputString(computeDefaultRegistrationEndAt(tomorrow))
     );
@@ -143,10 +146,10 @@ export const AdminSemestersEvents: React.FC = () => {
     setEditingEvent(evt);
     setEventTitle(evt.title);
     setEventSemesterId(evt.semesterId);
-    const d = toDateObject(evt.eventDate) || new Date();
+    const d = toDateObject(evt.eventDate) || serverNow;
     setEventDateStr(toDatetimeLocalInputString(d));
     setEventPoints(String(evt.points));
-    setEventStatus(evt.status);
+    setEventStatus(getEffectiveEventStatus(evt, serverNow));
     setEventDescription(evt.description);
     setIsRegistrationOpen(
       evt.isRegistrationOpen !== undefined ? evt.isRegistrationOpen : true
@@ -400,7 +403,8 @@ export const AdminSemestersEvents: React.FC = () => {
                 {filteredEvents.map((evt) => {
                   const approvedCount = approvedCountByEventId[evt.id] || 0;
                   const totalCount = totalRecordCountByEventId[evt.id] || 0;
-                  const statusMeta = STATUS_NAMES[evt.status];
+                  const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
+                  const statusMeta = STATUS_NAMES[effectiveStatus];
 
                   return (
                     <tr key={evt.id} className="hover:bg-[#FAF7F5]/70 transition-colors">
@@ -699,7 +703,7 @@ export const AdminSemestersEvents: React.FC = () => {
                     htmlFor="event-points-input"
                     className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
-                    Điểm rèn luyện (hỗ trợ số thập phân) <span className="text-[#DC2626]">*</span>
+                    Điểm rèn luyện <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="event-points-input"
@@ -730,15 +734,15 @@ export const AdminSemestersEvents: React.FC = () => {
                     onChange={(e) => setEventStatus(e.target.value as EventStatus)}
                     className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   >
-                    <option value="upcoming">Sắp diễn ra (upcoming)</option>
-                    <option value="ongoing">Đang diễn ra (ongoing)</option>
-                    <option value="reviewing">Đang đối soát (reviewing)</option>
-                    <option value="finalized">Đã chốt danh sách (finalized)</option>
+                    <option value="upcoming">Sắp diễn ra</option>
+                    <option value="ongoing">Đang diễn ra</option>
+                    <option value="reviewing">Đang đối soát</option>
+                    <option value="finalized">Đã chốt danh sách</option>
                   </select>
                 </div>
               </div>
 
-              {/* Khung cài đặt nhanh Thời gian đăng ký (mặc định đóng 22:00 hôm trước ngày sự kiện) */}
+              {/* Khung cài đặt nhanh Thời gian đăng ký */}
               <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#1C1917]">
@@ -776,7 +780,7 @@ export const AdminSemestersEvents: React.FC = () => {
                       htmlFor="modal-reg-end"
                       className="block text-[11px] font-semibold text-[#78716C] mb-1"
                     >
-                      Hạn đóng đăng ký (gợi ý 22:00 hôm trước)
+                      Hạn đóng đăng ký
                     </label>
                     <input
                       id="modal-reg-end"

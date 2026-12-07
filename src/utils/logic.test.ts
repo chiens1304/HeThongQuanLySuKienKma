@@ -13,10 +13,17 @@ import {
   buildWatermarkText,
   buildExportParticipationExcelRows,
   evaluateFlexibleWindow,
+  evaluateCheckInWindow,
+  evaluateCheckOutWindow,
+  getEffectiveEventStatus,
+  resolveManualGateCloseUpdate,
   computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
   getOptimizedCloudinaryThumbnailUrl,
   collectBrowserNotificationCandidates,
+  syncStudentWebNotifications,
+  markAllStudentWebNotificationsRead,
+  markStudentWebNotificationRead,
   formatUserFacingErrorMessage,
 } from './logic';
 import {
@@ -444,8 +451,8 @@ test('collectBrowserNotificationCandidates detects open registration, open check
   const keys = batch1.map((c) => c.key);
   assert.ok(keys.includes('reg_open:evt_upcoming_open'));
   assert.ok(keys.includes('reg_open:evt_ongoing_reg'));
-  assert.ok(keys.includes('checkout_open:evt_ongoing_reg'));
-  assert.ok(!keys.includes('checkin_open:evt_ongoing_reg'));
+  assert.ok(keys.includes('checkout_open:evt_ongoing_reg:manual'));
+  assert.ok(!keys.some((k) => k.startsWith('checkin_open:evt_ongoing_reg')));
   assert.ok(
     keys.includes(
       'checkin_review:evt_ongoing_reg:approved:actvn_events/evt_ongoing_reg/ci_1'
@@ -498,3 +505,165 @@ test('formatUserFacingErrorMessage converts Firestore JSON and technical system 
     'Mã sinh viên không hợp lệ (ví dụ hợp lệ: CT110159).'
   );
 });
+
+test('getEffectiveEventStatus automatically transitions upcoming to ongoing at serverNow >= eventDate without altering reviewing/finalized', () => {
+  const eventDate = new Date('2026-12-10T08:00:00Z');
+  const baseEvt: EventDoc = {
+    id: 'evt_auto',
+    title: 'Hội thảo',
+    semesterId: 'sem1',
+    eventDate,
+    points: 3,
+    description: '',
+    status: 'upcoming',
+    isCheckInOpen: false,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: null,
+  };
+
+  assert.equal(
+    getEffectiveEventStatus(baseEvt, new Date('2026-12-10T07:59:59Z')),
+    'upcoming'
+  );
+  assert.equal(
+    getEffectiveEventStatus(baseEvt, new Date('2026-12-10T08:00:00Z')),
+    'ongoing'
+  );
+  assert.equal(
+    getEffectiveEventStatus({ ...baseEvt, status: 'reviewing' }, new Date('2026-12-10T10:00:00Z')),
+    'reviewing'
+  );
+  assert.equal(
+    getEffectiveEventStatus({ ...baseEvt, status: 'finalized' }, new Date('2026-12-10T10:00:00Z')),
+    'finalized'
+  );
+});
+
+test('evaluateCheckInWindow & evaluateCheckOutWindow follow Level 2 server-time rules', () => {
+  const start = new Date('2026-12-10T08:00:00Z');
+  const end = new Date('2026-12-10T08:30:00Z');
+  const baseEvt: EventDoc = {
+    id: 'evt_gate',
+    title: 'Sự kiện cổng tự động',
+    semesterId: 'sem1',
+    eventDate: start,
+    points: 5,
+    description: '',
+    status: 'upcoming',
+    isCheckInOpen: false,
+    checkInStartAt: start,
+    checkInEndAt: end,
+    isCheckOutOpen: false,
+    checkOutStartAt: new Date('2026-12-10T10:00:00Z'),
+    checkOutEndAt: null,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: null,
+  };
+
+  // Before startAt -> Sắp mở (closed)
+  const ciBefore = evaluateCheckInWindow(baseEvt, new Date('2026-12-10T07:59:00Z'));
+  assert.equal(ciBefore.isOpen, false);
+  assert.equal(ciBefore.badge, 'Sắp mở');
+
+  // Inside [startAt, endAt] -> Đang mở even though isCheckInOpen is false
+  const ciDuring = evaluateCheckInWindow(baseEvt, new Date('2026-12-10T08:15:00Z'));
+  assert.equal(ciDuring.isOpen, true);
+  assert.equal(ciDuring.badge, 'Đang mở');
+
+  // After endAt -> Đã đóng
+  const ciAfter = evaluateCheckInWindow(baseEvt, new Date('2026-12-10T08:30:01Z'));
+  assert.equal(ciAfter.isOpen, false);
+  assert.equal(ciAfter.badge, 'Đã đóng');
+
+  // endAt == null -> open from startAt onwards
+  const coOpenIndefinite = evaluateCheckOutWindow(baseEvt, new Date('2026-12-10T12:00:00Z'));
+  assert.equal(coOpenIndefinite.isOpen, true);
+  assert.equal(coOpenIndefinite.badge, 'Đang mở');
+
+  // Finalized event -> always closed even if manual toggle is true
+  const finalizedEvt: EventDoc = { ...baseEvt, status: 'finalized', isCheckInOpen: true, isCheckOutOpen: true };
+  assert.equal(evaluateCheckInWindow(finalizedEvt, new Date('2026-12-10T08:15:00Z')).isOpen, false);
+  assert.equal(evaluateCheckOutWindow(finalizedEvt, new Date('2026-12-10T12:00:00Z')).isOpen, false);
+});
+
+test('resolveManualGateCloseUpdate ends active schedules now and clears future schedules', () => {
+  const start = new Date('2026-12-10T08:00:00Z');
+
+  const active = resolveManualGateCloseUpdate({
+    startAt: start,
+    serverNow: new Date('2026-12-10T08:10:00Z'),
+  });
+  assert.equal(active.mode, 'end_now');
+  assert.equal(active.nextStartAt?.toISOString(), start.toISOString());
+  assert.equal(active.nextEndAt?.toISOString(), '2026-12-10T08:10:00.000Z');
+
+  const future = resolveManualGateCloseUpdate({
+    startAt: start,
+    serverNow: new Date('2026-12-10T07:50:00Z'),
+  });
+  assert.equal(future.mode, 'clear_schedule');
+  assert.equal(future.nextStartAt, null);
+  assert.equal(future.nextEndAt, null);
+});
+
+test('syncStudentWebNotifications deduplicates keys and marks unread/read states cleanly', () => {
+  const now = new Date('2026-12-10T08:15:00Z');
+  const events: EventDoc[] = [
+    {
+      id: 'evt_notif_1',
+      title: 'Hội thảo AI',
+      semesterId: 'sem1',
+      eventDate: new Date('2026-12-12T08:00:00Z'),
+      points: 3,
+      description: '',
+      status: 'upcoming',
+      isRegistrationOpen: true,
+      isCheckInOpen: false,
+      isCheckOutOpen: false,
+      finalizedAt: null,
+      imagesExpireAt: null,
+      imagesPurgedAt: null,
+      createdAt: now,
+    },
+  ];
+
+  const firstSync = syncStudentWebNotifications({
+    studentCode: 'CT110159',
+    events,
+    myParticipations: [],
+    currentSemesterId: 'sem1',
+    existingItems: [],
+    now,
+  });
+  assert.equal(firstSync.hasNewItems, true);
+  assert.equal(firstSync.items.length, 1);
+  assert.equal(firstSync.items[0].isRead, false);
+
+  // Syncing again with existing items produces no duplicates
+  const secondSync = syncStudentWebNotifications({
+    studentCode: 'CT110159',
+    events,
+    myParticipations: [],
+    currentSemesterId: 'sem1',
+    existingItems: firstSync.items,
+    now,
+  });
+  assert.equal(secondSync.hasNewItems, false);
+  assert.equal(secondSync.items.length, 1);
+
+  const markedOne = markStudentWebNotificationRead(
+    'CT110159',
+    secondSync.items,
+    secondSync.items[0].key
+  );
+  assert.equal(markedOne[0].isRead, true);
+
+  const markedAll = markAllStudentWebNotificationsRead('CT110159', firstSync.items);
+  assert.equal(markedAll.every((i) => i.isRead), true);
+});
+

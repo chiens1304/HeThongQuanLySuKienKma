@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { buildWatermarkText, formatUserFacingErrorMessage } from '../../utils/logic';
+import { getServerNow } from '../../utils/serverClock';
 
 export interface CapturedWatermarkPhoto {
   blob: Blob;
@@ -202,7 +203,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
     ctx.drawImage(video, 0, 0, width, height);
     ctx.restore();
 
-    const capturedAt = new Date();
+    const capturedAt = getServerNow();
     const watermarkText = buildWatermarkText(
       studentName,
       studentCode,
@@ -351,10 +352,6 @@ export const CameraCaptureModal: React.FC<Props> = ({
                     </div>
                   </>
                 )}
-              </div>
-
-              <div className="text-[11px] text-slate-400 text-center">
-                Chỉ hỗ trợ chụp trực tiếp từ Camera thiết bị. Hệ thống tự động đóng dấu Watermark và nén ảnh trước khi gửi.
               </div>
             </div>
           ) : (

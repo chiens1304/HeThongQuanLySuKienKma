@@ -1,12 +1,14 @@
 import {
   AttendanceLevel,
   EventDoc,
+  EventStatus,
   ExcelParsedRow,
   ExcelParseResult,
   MilestoneReviewStatus,
   ParticipationDoc,
   ParticipationStatus,
 } from '../types/models';
+import { getServerNow } from './serverClock';
 
 export const STUDENT_CODE_REGEX = /^[A-Z0-9_-]{2,32}$/;
 export const ACTVN_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@actvn\.edu\.vn$/i;
@@ -490,6 +492,23 @@ export function computeDefaultRegistrationEndAt(eventDateVal: unknown): Date {
   return prevDay;
 }
 
+/**
+ * Tính trạng thái hiệu lực của sự kiện theo giờ máy chủ:
+ * Nếu status === 'upcoming' nhưng serverNow >= eventDate thì tự động chuyển sang 'ongoing'
+ */
+export function getEffectiveEventStatus(
+  evt: Pick<EventDoc, 'status' | 'eventDate'>,
+  serverNow: Date = getServerNow()
+): EventStatus {
+  if (evt.status === 'upcoming') {
+    const evtDate = toDateObject(evt.eventDate);
+    if (evtDate && serverNow.getTime() >= evtDate.getTime()) {
+      return 'ongoing';
+    }
+  }
+  return evt.status;
+}
+
 export interface AttendanceWindowState {
   isOpen: boolean;
   phase: 'not_configured' | 'upcoming' | 'open' | 'expired';
@@ -509,7 +528,7 @@ export function evaluateFlexibleWindow(params: {
   defaultOpenWhenUndefined?: boolean;
   now?: Date;
 }): AttendanceWindowState {
-  const now = params.now || new Date();
+  const now = params.now || getServerNow();
   const nowMs = now.getTime();
   const isEnabled =
     params.isToggleOpen !== undefined
@@ -531,7 +550,7 @@ export function evaluateFlexibleWindow(params: {
       detail:
         startDate && endDate
           ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
-          : 'Đang tắt bởi Quản trị viên',
+          : '',
     };
   }
 
@@ -542,8 +561,8 @@ export function evaluateFlexibleWindow(params: {
       badge: 'Sắp mở',
       label: 'Chưa tới giờ mở',
       detail: endDate
-        ? `Mở từ ${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
-        : `Mở lúc ${formatDateVN(startDate, true)}`,
+        ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+        : formatDateVN(startDate, true),
     };
   }
 
@@ -552,8 +571,8 @@ export function evaluateFlexibleWindow(params: {
       isOpen: false,
       phase: 'expired',
       badge: 'Đã đóng',
-      label: 'Đã hết thời gian',
-      detail: `Đã đóng lúc ${formatDateVN(endDate, true)}`,
+      label: 'Đã đóng',
+      detail: formatDateVN(endDate, true),
     };
   }
 
@@ -570,7 +589,7 @@ export function evaluateFlexibleWindow(params: {
       label: `Đang mở (${remainingText})`,
       detail: startDate
         ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
-        : `Đóng lúc ${formatDateVN(endDate, true)}`,
+        : formatDateVN(endDate, true),
     };
   }
 
@@ -579,7 +598,168 @@ export function evaluateFlexibleWindow(params: {
     phase: 'open',
     badge: 'Đang mở',
     label: 'Đang mở',
-    detail: startDate ? `Mở từ ${formatDateVN(startDate, true)}` : 'Cổng đang mở tự do',
+    detail: startDate ? formatDateVN(startDate, true) : '',
+  };
+}
+
+function evaluateMilestoneGateWindow(params: {
+  eventStatus: EventStatus;
+  isToggleOpen: boolean;
+  startAt?: unknown;
+  endAt?: unknown;
+  durationMinutes?: number | null;
+  serverNow?: Date;
+}): AttendanceWindowState {
+  const now = params.serverNow || getServerNow();
+  const nowMs = now.getTime();
+
+  if (params.eventStatus === 'finalized') {
+    return {
+      isOpen: false,
+      phase: 'expired',
+      badge: 'Đã đóng',
+      label: 'Đã đóng',
+      detail: '',
+    };
+  }
+
+  const startDate = toDateObject(params.startAt);
+  let endDate = toDateObject(params.endAt);
+  if (!endDate && startDate && Number(params.durationMinutes || 0) > 0) {
+    endDate = new Date(startDate.getTime() + Number(params.durationMinutes) * 60 * 1000);
+  }
+
+  const inScheduledWindow =
+    startDate !== null &&
+    nowMs >= startDate.getTime() &&
+    (endDate === null || nowMs <= endDate.getTime());
+
+  const isOpen = Boolean(params.isToggleOpen) || inScheduledWindow;
+
+  if (isOpen) {
+    if (endDate && nowMs <= endDate.getTime()) {
+      const remainingMin = Math.max(1, Math.ceil((endDate.getTime() - nowMs) / 60000));
+      const remainingText =
+        remainingMin >= 60
+          ? `còn ${Math.floor(remainingMin / 60)}h ${remainingMin % 60}p`
+          : `còn ${remainingMin} phút`;
+      return {
+        isOpen: true,
+        phase: 'open',
+        badge: 'Đang mở',
+        label: `Đang mở (${remainingText})`,
+        detail: startDate
+          ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+          : formatDateVN(endDate, true),
+      };
+    }
+
+    return {
+      isOpen: true,
+      phase: 'open',
+      badge: 'Đang mở',
+      label: 'Đang mở',
+      detail:
+        startDate && endDate
+          ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+          : startDate
+          ? formatDateVN(startDate, true)
+          : '',
+    };
+  }
+
+  if (startDate && nowMs < startDate.getTime()) {
+    return {
+      isOpen: false,
+      phase: 'upcoming',
+      badge: 'Sắp mở',
+      label: 'Chưa tới giờ mở',
+      detail: endDate
+        ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+        : formatDateVN(startDate, true),
+    };
+  }
+
+  if (endDate && nowMs > endDate.getTime()) {
+    return {
+      isOpen: false,
+      phase: 'expired',
+      badge: 'Đã đóng',
+      label: 'Đã đóng',
+      detail: startDate
+        ? `${formatDateVN(startDate, true)} → ${formatDateVN(endDate, true)}`
+        : formatDateVN(endDate, true),
+    };
+  }
+
+  return {
+    isOpen: false,
+    phase: 'not_configured',
+    badge: 'Đã đóng',
+    label: 'Đã đóng',
+    detail: '',
+  };
+}
+
+/**
+ * Đánh giá trạng thái cổng Check-in theo giờ máy chủ (Mức 2)
+ */
+export function evaluateCheckInWindow(
+  evt: EventDoc,
+  serverNow: Date = getServerNow()
+): AttendanceWindowState {
+  return evaluateMilestoneGateWindow({
+    eventStatus: getEffectiveEventStatus(evt, serverNow),
+    isToggleOpen: Boolean(evt.isCheckInOpen),
+    startAt: evt.checkInStartAt,
+    endAt: evt.checkInEndAt,
+    durationMinutes: evt.checkInDurationMinutes,
+    serverNow,
+  });
+}
+
+/**
+ * Đánh giá trạng thái cổng Check-out theo giờ máy chủ (Mức 2)
+ */
+export function evaluateCheckOutWindow(
+  evt: EventDoc,
+  serverNow: Date = getServerNow()
+): AttendanceWindowState {
+  return evaluateMilestoneGateWindow({
+    eventStatus: getEffectiveEventStatus(evt, serverNow),
+    isToggleOpen: Boolean(evt.isCheckOutOpen),
+    startAt: evt.checkOutStartAt,
+    endAt: evt.checkOutEndAt,
+    durationMinutes: evt.checkOutDurationMinutes,
+    serverNow,
+  });
+}
+
+/**
+ * Tính toán giá trị cập nhật lịch hẹn khi Admin bấm nút Tắt thủ công cổng Check-in / Check-out
+ */
+export function resolveManualGateCloseUpdate(params: {
+  startAt: unknown;
+  endAt?: unknown;
+  serverNow?: Date;
+}): {
+  mode: 'end_now' | 'clear_schedule';
+  nextStartAt: Date | null;
+  nextEndAt: Date | null;
+} {
+  const now = params.serverNow || getServerNow();
+  const startDate = toDateObject(params.startAt);
+  if (startDate && now.getTime() >= startDate.getTime()) {
+    return {
+      mode: 'end_now',
+      nextStartAt: startDate,
+      nextEndAt: now,
+    };
+  }
+  return {
+    mode: 'clear_schedule',
+    nextStartAt: null,
+    nextEndAt: null,
   };
 }
 
@@ -588,22 +768,23 @@ export function evaluateFlexibleWindow(params: {
  */
 export function evaluateEventRegistrationWindow(
   evt: EventDoc,
-  now: Date = new Date()
+  now: Date = getServerNow()
 ): AttendanceWindowState {
-  if (evt.status === 'finalized' || evt.status === 'reviewing') {
+  const effectiveStatus = getEffectiveEventStatus(evt, now);
+  if (effectiveStatus === 'finalized' || effectiveStatus === 'reviewing') {
     return {
       isOpen: false,
       phase: 'expired',
       badge: 'Đã đóng',
       label: 'Đã đóng đăng ký',
-      detail: 'Sự kiện đã kết thúc hoặc đã chốt danh sách',
+      detail: '',
     };
   }
   return evaluateFlexibleWindow({
     isToggleOpen: evt.isRegistrationOpen,
     startAt: evt.registrationStartAt,
     endAt: evt.registrationEndAt,
-    defaultOpenWhenUndefined: evt.status === 'upcoming' || evt.status === 'ongoing',
+    defaultOpenWhenUndefined: effectiveStatus === 'upcoming' || effectiveStatus === 'ongoing',
     now,
   });
 }
@@ -612,7 +793,7 @@ export function evaluateAttendanceWindow(
   startAt: unknown,
   durationMinutes: number | null | undefined,
   fallbackIsOpen: boolean,
-  now: Date = new Date(),
+  now: Date = getServerNow(),
   endAt?: unknown
 ): AttendanceWindowState {
   return evaluateFlexibleWindow({
@@ -951,9 +1132,92 @@ export function saveBrowserNotificationEnabledPref(studentCode: string, enabled:
   }
 }
 
+export interface StudentWebNotificationItem {
+  key: string;
+  eventId: string;
+  title: string;
+  body: string;
+  category: 'registration_open' | 'checkin_open' | 'checkout_open' | 'milestone_review';
+  createdAt: number;
+  isRead: boolean;
+}
+
+const WEB_NOTIFICATIONS_STORAGE_PREFIX = 'actvn_web_notifications_v1_';
+
+export function loadStudentWebNotifications(studentCode: string): StudentWebNotificationItem[] {
+  if (typeof window === 'undefined' || !studentCode) return [];
+  try {
+    const raw = window.localStorage.getItem(
+      `${WEB_NOTIFICATIONS_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`
+    );
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is StudentWebNotificationItem =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.key === 'string' &&
+              typeof item.title === 'string' &&
+              typeof item.body === 'string'
+          )
+      )
+      .map((item) => ({
+        key: item.key,
+        eventId: String(item.eventId || ''),
+        title: item.title,
+        body: item.body,
+        category: item.category || 'registration_open',
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+        isRead: Boolean(item.isRead),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStudentWebNotifications(
+  studentCode: string,
+  items: StudentWebNotificationItem[]
+): void {
+  if (typeof window === 'undefined' || !studentCode) return;
+  try {
+    const trimmed = items.slice(0, 200);
+    window.localStorage.setItem(
+      `${WEB_NOTIFICATIONS_STORAGE_PREFIX}${normalizeStudentCode(studentCode)}`,
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function markAllStudentWebNotificationsRead(
+  studentCode: string,
+  items: StudentWebNotificationItem[]
+): StudentWebNotificationItem[] {
+  const updated = items.map((item) => (item.isRead ? item : { ...item, isRead: true }));
+  saveStudentWebNotifications(studentCode, updated);
+  return updated;
+}
+
+export function markStudentWebNotificationRead(
+  studentCode: string,
+  items: StudentWebNotificationItem[],
+  targetKey: string
+): StudentWebNotificationItem[] {
+  const updated = items.map((item) =>
+    item.key === targetKey ? { ...item, isRead: true } : item
+  );
+  saveStudentWebNotifications(studentCode, updated);
+  return updated;
+}
+
 /**
- * Thu thập danh sách thông báo đẩy trình duyệt (Browser Notification) cần phát cho sinh viên:
- * 1. Mọi sự kiện sắp diễn ra / sự kiện mới trong học kỳ hiện tại khi đã mở cổng đăng ký (kể cả khi SV chưa đăng ký).
+ * Thu thập danh sách thông báo nội bộ trên Web cho sinh viên:
+ * 1. Mọi sự kiện sắp diễn ra / đang diễn ra trong học kỳ hiện tại khi mở cổng đăng ký.
  * 2. Sự kiện sinh viên đã đăng ký vừa mở cổng Check-in hoặc Check-out.
  * 3. Kết quả Admin duyệt hoặc từ chối ảnh Check-in / Check-out của sinh viên.
  */
@@ -965,7 +1229,7 @@ export function collectBrowserNotificationCandidates(params: {
   now?: Date;
 }): BrowserPushNotificationCandidate[] {
   const { events, myParticipations, currentSemesterId, alreadyNotifiedKeys } = params;
-  const now = params.now || new Date();
+  const now = params.now || getServerNow();
   const candidates: BrowserPushNotificationCandidate[] = [];
 
   const eventsById: Record<string, EventDoc> = {};
@@ -984,10 +1248,11 @@ export function collectBrowserNotificationCandidates(params: {
       continue;
     }
 
+    const effectiveStatus = getEffectiveEventStatus(evt, now);
     const myPart = myPartByEventId[evt.id];
 
-    // (A) Nhắc nhở khi sự kiện sắp diễn ra hoặc mới mở cổng đăng ký (mọi sự kiện kể cả chưa đăng ký)
-    if (evt.status === 'upcoming' || evt.status === 'ongoing') {
+    // (A) Sự kiện sắp diễn ra hoặc mới mở cổng đăng ký
+    if (effectiveStatus === 'upcoming' || effectiveStatus === 'ongoing') {
       const regWin = evaluateEventRegistrationWindow(evt, now);
       if (regWin.isOpen) {
         const regKey = `reg_open:${evt.id}`;
@@ -997,66 +1262,50 @@ export function collectBrowserNotificationCandidates(params: {
             key: regKey,
             eventId: evt.id,
             title: isRegistered
-              ? `Sự kiện đã đăng ký sắp diễn ra: ${evt.title}`
-              : `Đã mở cổng đăng ký: ${evt.title}`,
-            body: isRegistered
-              ? `Bạn đã đăng ký "${evt.title}" (+${formatPoints(evt.points)} điểm, diễn ra ${formatDateVN(evt.eventDate, true)}). Hãy theo dõi giờ mở điểm danh!`
-              : `Sự kiện "${evt.title}" (+${formatPoints(evt.points)} điểm, diễn ra ${formatDateVN(evt.eventDate, true)}) đang mở cổng đăng ký (${regWin.label}).`,
+              ? `Sự kiện đã đăng ký: ${evt.title}`
+              : `Mở đăng ký: ${evt.title}`,
+            body: `${formatDateVN(evt.eventDate, true)} · +${formatPoints(evt.points)} điểm`,
             category: 'registration_open',
           });
         }
       }
     }
 
-    // (B) Nhắc nhở sinh viên đã đăng ký khi sự kiện mở cổng Check-in hoặc Check-out
-    if (myPart && evt.status === 'ongoing') {
-      const ciWin = evaluateFlexibleWindow({
-        isToggleOpen: evt.isCheckInOpen,
-        startAt: evt.checkInStartAt,
-        endAt: evt.checkInEndAt,
-        durationMinutes: evt.checkInDurationMinutes,
-        defaultOpenWhenUndefined: false,
-        now,
-      });
+    // (B) Sự kiện sinh viên đã đăng ký mở cổng Check-in hoặc Check-out
+    if (myPart && effectiveStatus !== 'finalized') {
+      const ciWin = evaluateCheckInWindow(evt, now);
 
       if (
         ciWin.isOpen &&
         myPart.checkInStatus !== 'approved' &&
         myPart.checkInStatus !== 'pending_review'
       ) {
-        const ciKey = `checkin_open:${evt.id}`;
-        if (!alreadyNotifiedKeys.has(ciKey)) {
+        const ciKey = `checkin_open:${evt.id}:${toDateObject(evt.checkInStartAt)?.getTime() || 'manual'}`;
+        if (!alreadyNotifiedKeys.has(ciKey) && !alreadyNotifiedKeys.has(`checkin_open:${evt.id}`)) {
           candidates.push({
             key: ciKey,
             eventId: evt.id,
-            title: `Đã mở cổng Check-in: ${evt.title}`,
-            body: `Sự kiện bạn đã đăng ký đang mở chụp ảnh Check-in (${ciWin.label}). Nhấn vào thông báo để điểm danh ngay!`,
+            title: `Đang mở Check-in: ${evt.title}`,
+            body: ciWin.detail ? `${ciWin.label} · ${ciWin.detail}` : ciWin.label,
             category: 'checkin_open',
           });
         }
       }
 
-      const coWin = evaluateFlexibleWindow({
-        isToggleOpen: evt.isCheckOutOpen,
-        startAt: evt.checkOutStartAt,
-        endAt: evt.checkOutEndAt,
-        durationMinutes: evt.checkOutDurationMinutes,
-        defaultOpenWhenUndefined: false,
-        now,
-      });
+      const coWin = evaluateCheckOutWindow(evt, now);
 
       if (
         coWin.isOpen &&
         myPart.checkOutStatus !== 'approved' &&
         myPart.checkOutStatus !== 'pending_review'
       ) {
-        const coKey = `checkout_open:${evt.id}`;
-        if (!alreadyNotifiedKeys.has(coKey)) {
+        const coKey = `checkout_open:${evt.id}:${toDateObject(evt.checkOutStartAt)?.getTime() || 'manual'}`;
+        if (!alreadyNotifiedKeys.has(coKey) && !alreadyNotifiedKeys.has(`checkout_open:${evt.id}`)) {
           candidates.push({
             key: coKey,
             eventId: evt.id,
-            title: `Đã mở cổng Check-out: ${evt.title}`,
-            body: `Sự kiện bạn đã đăng ký đang mở chụp ảnh Check-out (${coWin.label}). Nhấn vào thông báo để điểm danh ngay!`,
+            title: `Đang mở Check-out: ${evt.title}`,
+            body: coWin.detail ? `${coWin.label} · ${coWin.detail}` : coWin.label,
             category: 'checkout_open',
           });
         }
@@ -1077,12 +1326,12 @@ export function collectBrowserNotificationCandidates(params: {
           eventId: myPart.eventId,
           title:
             myPart.checkInStatus === 'approved'
-              ? `Ảnh Check-in đã được duyệt: ${evt.title}`
-              : `Ảnh Check-in bị từ chối: ${evt.title}`,
+              ? `Đã duyệt ảnh Check-in: ${evt.title}`
+              : `Từ chối ảnh Check-in: ${evt.title}`,
           body:
             myPart.checkInStatus === 'approved'
-              ? `Ảnh Check-in sự kiện "${evt.title}" của bạn đã được Admin phê duyệt.`
-              : `Ảnh Check-in sự kiện "${evt.title}" không hợp lệ. Vui lòng mở sự kiện để chụp lại ảnh mới!`,
+              ? `Mốc Check-in đã được duyệt.`
+              : `Ảnh Check-in bị từ chối, vui lòng chụp lại.`,
           category: 'milestone_review',
         });
       }
@@ -1096,12 +1345,12 @@ export function collectBrowserNotificationCandidates(params: {
           eventId: myPart.eventId,
           title:
             myPart.checkOutStatus === 'approved'
-              ? `Ảnh Check-out đã được duyệt: ${evt.title}`
-              : `Ảnh Check-out bị từ chối: ${evt.title}`,
+              ? `Đã duyệt ảnh Check-out: ${evt.title}`
+              : `Từ chối ảnh Check-out: ${evt.title}`,
           body:
             myPart.checkOutStatus === 'approved'
-              ? `Ảnh Check-out sự kiện "${evt.title}" của bạn đã được Admin phê duyệt.`
-              : `Ảnh Check-out sự kiện "${evt.title}" không hợp lệ. Vui lòng mở sự kiện để chụp lại ảnh mới!`,
+              ? `Mốc Check-out đã được duyệt.`
+              : `Ảnh Check-out bị từ chối, vui lòng chụp lại.`,
           category: 'milestone_review',
         });
       }
@@ -1109,6 +1358,53 @@ export function collectBrowserNotificationCandidates(params: {
   }
 
   return candidates;
+}
+
+/**
+ * Đồng bộ danh sách thông báo nội bộ trên Web (chống trùng theo key và lưu trạng thái isRead vào localStorage)
+ */
+export function syncStudentWebNotifications(params: {
+  studentCode: string;
+  events: EventDoc[];
+  myParticipations: ParticipationDoc[];
+  currentSemesterId: string;
+  existingItems?: StudentWebNotificationItem[];
+  now?: Date;
+}): {
+  items: StudentWebNotificationItem[];
+  hasNewItems: boolean;
+} {
+  const { studentCode, events, myParticipations, currentSemesterId } = params;
+  const now = params.now || getServerNow();
+  const baseItems = params.existingItems ?? loadStudentWebNotifications(studentCode);
+  const existingKeys = new Set(baseItems.map((i) => i.key));
+
+  const newCandidates = collectBrowserNotificationCandidates({
+    events,
+    myParticipations,
+    currentSemesterId,
+    alreadyNotifiedKeys: existingKeys,
+    now,
+  });
+
+  if (newCandidates.length === 0) {
+    return { items: baseItems, hasNewItems: false };
+  }
+
+  const nowMs = now.getTime();
+  const prepended: StudentWebNotificationItem[] = newCandidates.map((c, idx) => ({
+    key: c.key,
+    eventId: c.eventId,
+    title: c.title,
+    body: c.body,
+    category: c.category,
+    createdAt: nowMs + (newCandidates.length - idx),
+    isRead: false,
+  }));
+
+  const merged = [...prepended, ...baseItems].slice(0, 200);
+  saveStudentWebNotifications(studentCode, merged);
+  return { items: merged, hasNewItems: true };
 }
 
 /**

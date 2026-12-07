@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
@@ -36,8 +36,9 @@ import {
   buildExportParticipationExcelRows,
   cleanDecimalPoints,
   computeDefaultRegistrationEndAt,
+  evaluateCheckInWindow,
+  evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
-  evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
   formatUserFacingErrorMessage,
@@ -46,9 +47,11 @@ import {
   isValidStudentCodeFormat,
   normalizeStudentCode,
   parseAttendanceSheetRows,
+  resolveManualGateCloseUpdate,
   toDateObject,
   toDatetimeLocalInputString,
 } from '../../utils/logic';
+import { useServerClock } from '../../utils/serverClock';
 
 interface Props {
   eventId: string;
@@ -94,6 +97,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     removeParticipation,
     importExcelParticipations,
   } = useApp();
+  const serverNow = useServerClock();
 
   const currentEvent = useMemo(
     () => events.find((e) => e.id === eventId) || null,
@@ -116,12 +120,12 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       : true
   );
   const [regStartStr, setRegStartStr] = useState<string>(() =>
-    toDatetimeLocalInputString(currentEvent?.registrationStartAt || new Date())
+    toDatetimeLocalInputString(currentEvent?.registrationStartAt || serverNow)
   );
   const [regEndStr, setRegEndStr] = useState<string>(() =>
     toDatetimeLocalInputString(
       currentEvent?.registrationEndAt ||
-        (currentEvent ? computeDefaultRegistrationEndAt(currentEvent.eventDate) : new Date())
+        (currentEvent ? computeDefaultRegistrationEndAt(currentEvent.eventDate) : serverNow)
     )
   );
   const [regSearch, setRegSearch] = useState<string>('');
@@ -129,7 +133,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
 
   // --- STATE TAB 2: CÀI ĐẶT CHECK-IN / CHECK-OUT & BẢNG TỔNG HỢP ---
   const [isCiOpenToggle, setIsCiOpenToggle] = useState<boolean>(() =>
-    Boolean(currentEvent?.isCheckInOpen)
+    currentEvent ? evaluateCheckInWindow(currentEvent, serverNow).isOpen : false
   );
   const [ciStartStr, setCiStartStr] = useState<string>(() =>
     toDatetimeLocalInputString(currentEvent?.checkInStartAt)
@@ -149,7 +153,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   const [savingCiSettings, setSavingCiSettings] = useState<boolean>(false);
 
   const [isCoOpenToggle, setIsCoOpenToggle] = useState<boolean>(() =>
-    Boolean(currentEvent?.isCheckOutOpen)
+    currentEvent ? evaluateCheckOutWindow(currentEvent, serverNow).isOpen : false
   );
   const [coStartStr, setCoStartStr] = useState<string>(() =>
     toDatetimeLocalInputString(currentEvent?.checkOutStartAt)
@@ -167,6 +171,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     return '';
   });
   const [savingCoSettings, setSavingCoSettings] = useState<boolean>(false);
+
+  const ciOpenNow = currentEvent ? evaluateCheckInWindow(currentEvent, serverNow).isOpen : false;
+  const coOpenNow = currentEvent ? evaluateCheckOutWindow(currentEvent, serverNow).isOpen : false;
+
+  useEffect(() => {
+    setIsCiOpenToggle(ciOpenNow);
+  }, [ciOpenNow]);
+
+  useEffect(() => {
+    setIsCoOpenToggle(coOpenNow);
+  }, [coOpenNow]);
 
   const [cioSearch, setCioSearch] = useState<string>('');
   const [cioFilter, setCioFilter] = useState<CheckInOutFilterPill>('all');
@@ -352,19 +367,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     );
   }
 
-  const regWindowState = evaluateEventRegistrationWindow(currentEvent);
-  const ciWindowState = evaluateFlexibleWindow({
-    isToggleOpen: currentEvent.isCheckInOpen,
-    startAt: currentEvent.checkInStartAt,
-    endAt: currentEvent.checkInEndAt,
-    durationMinutes: currentEvent.checkInDurationMinutes,
-  });
-  const coWindowState = evaluateFlexibleWindow({
-    isToggleOpen: currentEvent.isCheckOutOpen,
-    startAt: currentEvent.checkOutStartAt,
-    endAt: currentEvent.checkOutEndAt,
-    durationMinutes: currentEvent.checkOutDurationMinutes,
-  });
+  const regWindowState = evaluateEventRegistrationWindow(currentEvent, serverNow);
+  const ciWindowState = evaluateCheckInWindow(currentEvent, serverNow);
+  const coWindowState = evaluateCheckOutWindow(currentEvent, serverNow);
 
   // Lưu cài đặt thời gian đăng ký (Tab 1)
   const handleSaveRegistrationSettings = async (e: React.FormEvent) => {
@@ -398,6 +403,84 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
+  // Bật / Tắt thủ công cổng Check-in hoặc Check-out đồng bộ với lịch hẹn
+  const handleToggleManualGate = async (
+    milestone: 'checkin' | 'checkout',
+    nextChecked: boolean
+  ) => {
+    setBannerMsg(null);
+    setErrorMsg(null);
+
+    if (milestone === 'checkin') {
+      setIsCiOpenToggle(nextChecked);
+    } else {
+      setIsCoOpenToggle(nextChecked);
+    }
+
+    if (nextChecked) {
+      // Nếu bật lại khi khung giờ cũ trong ô nhập đã hết hạn, xóa khung giờ cũ để mở thủ công
+      const endRaw = milestone === 'checkin' ? ciEndStr : coEndStr;
+      const parsedEnd = endRaw.trim() ? new Date(endRaw) : null;
+      if (parsedEnd && !Number.isNaN(parsedEnd.getTime()) && parsedEnd.getTime() <= serverNow.getTime()) {
+        if (milestone === 'checkin') {
+          setCiStartStr('');
+          setCiEndStr('');
+        } else {
+          setCoStartStr('');
+          setCoEndStr('');
+        }
+      }
+      return;
+    }
+
+    // Khi Admin tích tắt thủ công lúc cổng đang mở hoặc đang có lịch hẹn
+    const existingStart =
+      milestone === 'checkin' ? currentEvent.checkInStartAt : currentEvent.checkOutStartAt;
+    const existingEnd =
+      milestone === 'checkin' ? currentEvent.checkInEndAt : currentEvent.checkOutEndAt;
+    const isGateActiveOrScheduled =
+      (milestone === 'checkin' ? ciWindowState.isOpen : coWindowState.isOpen) ||
+      Boolean(existingStart) ||
+      Boolean(existingEnd);
+
+    if (!isGateActiveOrScheduled) {
+      return;
+    }
+
+    const resolved = resolveManualGateCloseUpdate({
+      startAt: existingStart,
+      endAt: existingEnd,
+      serverNow,
+    });
+
+    if (milestone === 'checkin') {
+      setCiStartStr(resolved.nextStartAt ? toDatetimeLocalInputString(resolved.nextStartAt) : '');
+      setCiEndStr(resolved.nextEndAt ? toDatetimeLocalInputString(resolved.nextEndAt) : '');
+      setSavingCiSettings(true);
+    } else {
+      setCoStartStr(resolved.nextStartAt ? toDatetimeLocalInputString(resolved.nextStartAt) : '');
+      setCoEndStr(resolved.nextEndAt ? toDatetimeLocalInputString(resolved.nextEndAt) : '');
+      setSavingCoSettings(true);
+    }
+
+    try {
+      await updateEventMilestoneSettings(currentEvent.id, milestone, {
+        isOpen: false,
+        startAt: resolved.nextStartAt,
+        endAt: resolved.nextEndAt,
+        manualClose: true,
+      });
+      setBannerMsg(
+        `Đã đóng cổng ${milestone === 'checkin' ? 'Check-in' : 'Check-out'}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(formatUserFacingErrorMessage(err));
+    } finally {
+      if (milestone === 'checkin') setSavingCiSettings(false);
+      else setSavingCoSettings(false);
+    }
+  };
+
   // Lưu cài đặt thời gian Check-in hoặc Check-out (Tab 2)
   const handleSaveMilestoneSettings = async (milestone: 'checkin' | 'checkout') => {
     setBannerMsg(null);
@@ -418,6 +501,33 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       return;
     }
 
+    const gateCurrentlyOpen =
+      milestone === 'checkin' ? ciWindowState.isOpen : coWindowState.isOpen;
+    const manualClose = !isOpen && gateCurrentlyOpen;
+
+    if (manualClose) {
+      const resolved = resolveManualGateCloseUpdate({
+        startAt: parsedStart,
+        endAt: parsedEnd,
+        serverNow,
+      });
+      if (milestone === 'checkin') {
+        setCiStartStr(
+          resolved.nextStartAt ? toDatetimeLocalInputString(resolved.nextStartAt) : ''
+        );
+        setCiEndStr(
+          resolved.nextEndAt ? toDatetimeLocalInputString(resolved.nextEndAt) : ''
+        );
+      } else {
+        setCoStartStr(
+          resolved.nextStartAt ? toDatetimeLocalInputString(resolved.nextStartAt) : ''
+        );
+        setCoEndStr(
+          resolved.nextEndAt ? toDatetimeLocalInputString(resolved.nextEndAt) : ''
+        );
+      }
+    }
+
     if (milestone === 'checkin') setSavingCiSettings(true);
     else setSavingCoSettings(true);
 
@@ -426,6 +536,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
         isOpen,
         startAt: parsedStart,
         endAt: parsedEnd,
+        manualClose,
       });
       setBannerMsg(
         `Đã lưu cài đặt cổng ${milestone === 'checkin' ? 'Check-in' : 'Check-out'}.`
@@ -881,7 +992,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   htmlFor="reg-end-input"
                   className="block text-xs font-semibold text-[#1C1917] mb-1"
                 >
-                  Thời gian đóng đăng ký (mặc định 22:00 hôm trước sự kiện)
+                  Thời gian đóng đăng ký
                 </label>
                 <input
                   id="reg-end-input"
@@ -1000,12 +1111,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <span className="text-sm font-bold text-[#1C1917]">Cài đặt Check-in</span>
                   <span
                     className={`px-2.5 py-0.5 text-xs font-bold rounded-lg border ${
-                      ciWindowState.isOpen
+                      ciWindowState.badge === 'Đang mở'
                         ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : ciWindowState.badge === 'Sắp mở'
+                        ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
                         : 'bg-[#F5F5F4] text-[#A8A29E] border-[#E7E5E4]'
                     }`}
                   >
-                    {ciWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
+                    {ciWindowState.badge}
                   </span>
                 </div>
 
@@ -1013,7 +1126,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <input
                     type="checkbox"
                     checked={isCiOpenToggle}
-                    onChange={(e) => setIsCiOpenToggle(e.target.checked)}
+                    onChange={(e) => handleToggleManualGate('checkin', e.target.checked)}
                     className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#DC2626]"
                   />
                   <span>Bật Check-in</span>
@@ -1057,10 +1170,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <button
                   type="button"
                   onClick={() => {
-                    const now = new Date();
-                    const in30 = new Date(now.getTime() + 30 * 60000);
+                    const in30 = new Date(serverNow.getTime() + 30 * 60000);
                     setIsCiOpenToggle(true);
-                    setCiStartStr(toDatetimeLocalInputString(now));
+                    setCiStartStr(toDatetimeLocalInputString(serverNow));
                     setCiEndStr(toDatetimeLocalInputString(in30));
                   }}
                   className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl cursor-pointer transition-colors"
@@ -1086,12 +1198,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <span className="text-sm font-bold text-[#1C1917]">Cài đặt Check-out</span>
                   <span
                     className={`px-2.5 py-0.5 text-xs font-bold rounded-lg border ${
-                      coWindowState.isOpen
+                      coWindowState.badge === 'Đang mở'
                         ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : coWindowState.badge === 'Sắp mở'
+                        ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
                         : 'bg-[#F5F5F4] text-[#A8A29E] border-[#E7E5E4]'
                     }`}
                   >
-                    {coWindowState.isOpen ? 'Đang mở' : 'Đã đóng'}
+                    {coWindowState.badge}
                   </span>
                 </div>
 
@@ -1099,7 +1213,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   <input
                     type="checkbox"
                     checked={isCoOpenToggle}
-                    onChange={(e) => setIsCoOpenToggle(e.target.checked)}
+                    onChange={(e) => handleToggleManualGate('checkout', e.target.checked)}
                     className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#DC2626]"
                   />
                   <span>Bật Check-out</span>
@@ -1143,10 +1257,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 <button
                   type="button"
                   onClick={() => {
-                    const now = new Date();
-                    const in30 = new Date(now.getTime() + 30 * 60000);
+                    const in30 = new Date(serverNow.getTime() + 30 * 60000);
                     setIsCoOpenToggle(true);
-                    setCoStartStr(toDatetimeLocalInputString(now));
+                    setCoStartStr(toDatetimeLocalInputString(serverNow));
                     setCoEndStr(toDatetimeLocalInputString(in30));
                   }}
                   className="h-9 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-xl cursor-pointer transition-colors"

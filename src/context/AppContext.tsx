@@ -46,14 +46,17 @@ import {
   computeAttendanceAndPoints,
   computeDefaultRegistrationEndAt,
   computeImagesExpireAt,
+  evaluateCheckInWindow,
+  evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
-  evaluateFlexibleWindow,
   loadPendingRegistrationProfile,
   normalizeStudentCode,
+  resolveManualGateCloseUpdate,
   savePendingRegistrationProfile,
   translateFirebaseAuthError,
   validateAndExtractActvnEmail,
 } from '../utils/logic';
+import { getServerNow } from '../utils/serverClock';
 
 export interface OnboardingPendingInfo {
   uid: string;
@@ -163,6 +166,7 @@ interface AppContextValue {
       isOpen: boolean;
       startAt: Date | null;
       endAt: Date | null;
+      manualClose?: boolean;
     }
   ) => Promise<void>;
   deleteEvent: (eventId: string) => Promise<void>;
@@ -1489,8 +1493,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isOpen: boolean;
       startAt: Date | null;
       endAt: Date | null;
+      manualClose?: boolean;
     }
   ) => {
+    const targetEvent = events.find((e) => e.id === eventId);
+    const serverNow = getServerNow();
+
+    // Khi Admin bấm Tắt thủ công (hoặc tắt công tắc khi cổng đang mở theo khung giờ hẹn)
+    const currentlyOpenByWindow = targetEvent
+      ? milestone === 'checkin'
+        ? evaluateCheckInWindow(targetEvent, serverNow).isOpen
+        : evaluateCheckOutWindow(targetEvent, serverNow).isOpen
+      : false;
+
+    const isManualTurnOff =
+      Boolean(settings.manualClose) || (!settings.isOpen && currentlyOpenByWindow);
+
+    if (isManualTurnOff) {
+      const existingStart =
+        milestone === 'checkin'
+          ? targetEvent?.checkInStartAt ?? settings.startAt
+          : targetEvent?.checkOutStartAt ?? settings.startAt;
+      const existingEnd =
+        milestone === 'checkin'
+          ? targetEvent?.checkInEndAt ?? settings.endAt
+          : targetEvent?.checkOutEndAt ?? settings.endAt;
+
+      const resolved = resolveManualGateCloseUpdate({
+        startAt: existingStart,
+        endAt: existingEnd,
+        serverNow,
+      });
+
+      if (isDemoMode) {
+        setEvents((prev) =>
+          prev.map((e) => {
+            if (e.id !== eventId) return e;
+            if (milestone === 'checkin') {
+              return {
+                ...e,
+                isCheckInOpen: false,
+                checkInStartAt: resolved.nextStartAt,
+                checkInEndAt: resolved.nextEndAt,
+                checkInDurationMinutes: null,
+              };
+            }
+            return {
+              ...e,
+              isCheckOutOpen: false,
+              checkOutStartAt: resolved.nextStartAt,
+              checkOutEndAt: resolved.nextEndAt,
+              checkOutDurationMinutes: null,
+            };
+          })
+        );
+        return;
+      }
+
+      try {
+        if (milestone === 'checkin') {
+          await updateDoc(doc(db, 'events', eventId), {
+            isCheckInOpen: false,
+            checkInStartAt:
+              resolved.mode === 'end_now' && resolved.nextStartAt
+                ? Timestamp.fromDate(resolved.nextStartAt)
+                : null,
+            checkInEndAt: resolved.mode === 'end_now' ? serverTimestamp() : null,
+            checkInDurationMinutes: null,
+          });
+        } else {
+          await updateDoc(doc(db, 'events', eventId), {
+            isCheckOutOpen: false,
+            checkOutStartAt:
+              resolved.mode === 'end_now' && resolved.nextStartAt
+                ? Timestamp.fromDate(resolved.nextStartAt)
+                : null,
+            checkOutEndAt: resolved.mode === 'end_now' ? serverTimestamp() : null,
+            checkOutDurationMinutes: null,
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
+      }
+      return;
+    }
+
     if (
       settings.startAt &&
       settings.endAt &&
@@ -1510,6 +1597,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           )
         : null;
 
+    // Nếu cài đặt khung giờ hẹn (startAt != null) thì để isCheckInOpen/isCheckOutOpen = false
+    // để cổng tự động mở khi serverNow chạm startAt và tự động đóng khi vượt quá endAt.
+    const nextManualOpenFlag = settings.startAt ? false : Boolean(settings.isOpen);
+
     if (isDemoMode) {
       setEvents((prev) =>
         prev.map((e) => {
@@ -1517,7 +1608,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (milestone === 'checkin') {
             return {
               ...e,
-              isCheckInOpen: settings.isOpen,
+              isCheckInOpen: nextManualOpenFlag,
               checkInStartAt: settings.startAt,
               checkInEndAt: settings.endAt,
               checkInDurationMinutes: durationMins,
@@ -1525,7 +1616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           return {
             ...e,
-            isCheckOutOpen: settings.isOpen,
+            isCheckOutOpen: nextManualOpenFlag,
             checkOutStartAt: settings.startAt,
             checkOutEndAt: settings.endAt,
             checkOutDurationMinutes: durationMins,
@@ -1538,14 +1629,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       if (milestone === 'checkin') {
         await updateDoc(doc(db, 'events', eventId), {
-          isCheckInOpen: settings.isOpen,
+          isCheckInOpen: nextManualOpenFlag,
           checkInStartAt: settings.startAt ? Timestamp.fromDate(settings.startAt) : null,
           checkInEndAt: settings.endAt ? Timestamp.fromDate(settings.endAt) : null,
           checkInDurationMinutes: durationMins,
         });
       } else {
         await updateDoc(doc(db, 'events', eventId), {
-          isCheckOutOpen: settings.isOpen,
+          isCheckOutOpen: nextManualOpenFlag,
           checkOutStartAt: settings.startAt ? Timestamp.fromDate(settings.startAt) : null,
           checkOutEndAt: settings.endAt ? Timestamp.fromDate(settings.endAt) : null,
           checkOutDurationMinutes: durationMins,
@@ -1977,9 +2068,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Không tìm thấy sự kiện.');
     }
 
-    const regWindow = evaluateEventRegistrationWindow(targetEvent);
+    const regWindow = evaluateEventRegistrationWindow(targetEvent, getServerNow());
     if (!regWindow.isOpen) {
-      throw new Error(`Cổng đăng ký sự kiện hiện đã đóng (${regWindow.detail}).`);
+      throw new Error(
+        `Cổng đăng ký sự kiện hiện đã đóng${regWindow.detail ? ` (${regWindow.detail})` : ''}.`
+      );
     }
 
     const code = normalizeStudentCode(currentUser.studentCode);
@@ -2109,25 +2202,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Bạn chưa đăng ký sự kiện này nên không thể điểm danh');
     }
 
-    // Kiểm tra mốc Check-in / Check-out đang mở
+    // Kiểm tra mốc Check-in / Check-out đang mở theo giờ máy chủ
+    const serverNow = getServerNow();
     const milestoneWindow =
       params.milestone === 'checkin'
-        ? evaluateFlexibleWindow({
-            isToggleOpen: targetEvent.isCheckInOpen,
-            startAt: targetEvent.checkInStartAt,
-            endAt: targetEvent.checkInEndAt,
-            durationMinutes: targetEvent.checkInDurationMinutes,
-          })
-        : evaluateFlexibleWindow({
-            isToggleOpen: targetEvent.isCheckOutOpen,
-            startAt: targetEvent.checkOutStartAt,
-            endAt: targetEvent.checkOutEndAt,
-            durationMinutes: targetEvent.checkOutDurationMinutes,
-          });
+        ? evaluateCheckInWindow(targetEvent, serverNow)
+        : evaluateCheckOutWindow(targetEvent, serverNow);
 
     if (!milestoneWindow.isOpen) {
       throw new Error(
-        `Cổng ${params.milestone === 'checkin' ? 'Check-in' : 'Check-out'} hiện đã đóng (${milestoneWindow.detail}).`
+        `Cổng ${params.milestone === 'checkin' ? 'Check-in' : 'Check-out'} hiện đã đóng${
+          milestoneWindow.detail ? ` (${milestoneWindow.detail})` : ''
+        }.`
       );
     }
 

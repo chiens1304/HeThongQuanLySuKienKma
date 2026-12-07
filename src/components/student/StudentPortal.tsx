@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Award,
   Bell,
-  BellOff,
   Calendar,
   Camera,
   CheckCircle2,
@@ -24,23 +23,25 @@ import { useApp } from '../../context/AppContext';
 import { EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
 import {
   calculateApprovedPointsForSemester,
-  collectBrowserNotificationCandidates,
+  evaluateCheckInWindow,
+  evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
-  evaluateFlexibleWindow,
   formatDateVN,
   formatPoints,
   formatUserFacingErrorMessage,
+  getEffectiveEventStatus,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
-  loadBrowserNotificationEnabledPref,
-  loadPushedNotificationKeys,
-  saveBrowserNotificationEnabledPref,
-  savePushedNotificationKeys,
+  loadStudentWebNotifications,
+  markAllStudentWebNotificationsRead,
+  StudentWebNotificationItem,
+  syncStudentWebNotifications,
   toDateObject,
 } from '../../utils/logic';
+import { useServerClock } from '../../utils/serverClock';
 import { CameraCaptureModal, CapturedWatermarkPhoto } from './CameraCaptureModal';
 
-type StudentTab = 'events' | 'points' | 'profile';
+type StudentTab = 'events' | 'points' | 'notifications' | 'profile';
 type EventFilterStatus = 'all' | 'upcoming' | 'ended';
 
 const EVENT_STATUS_LABELS: Record<EventStatus, { text: string; colorClass: string }> = {
@@ -64,6 +65,7 @@ export const StudentPortal: React.FC = () => {
     changePasswordOnWeb,
     logout,
   } = useApp();
+  const serverNow = useServerClock();
 
   const [activeTab, setActiveTab] = useState<StudentTab>('events');
   const [statusFilter, setStatusFilter] = useState<EventFilterStatus>('all');
@@ -98,62 +100,16 @@ export const StudentPortal: React.FC = () => {
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
   const studentCode = currentUser?.studentCode || '';
-  const isBrowserNotificationSupported =
-    typeof window !== 'undefined' && 'Notification' in window;
 
-  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
-    () => (isBrowserNotificationSupported ? window.Notification.permission : 'default')
+  const [webNotifications, setWebNotifications] = useState<StudentWebNotificationItem[]>(() =>
+    loadStudentWebNotifications(studentCode)
   );
-  const [isPushEnabled, setIsPushEnabled] = useState<boolean>(() =>
-    loadBrowserNotificationEnabledPref(studentCode)
-  );
-  const [pushFeedbackMessage, setPushFeedbackMessage] = useState<string | null>(null);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
   useEffect(() => {
-    if (studentCode) {
-      setIsPushEnabled(loadBrowserNotificationEnabledPref(studentCode));
-    }
+    setWebNotifications(loadStudentWebNotifications(studentCode));
+    setBannerDismissed(false);
   }, [studentCode]);
-
-  useEffect(() => {
-    if (!isBrowserNotificationSupported) return;
-
-    const syncPermissionState = () => {
-      const currentPerm = window.Notification.permission;
-      setNotificationPermission(currentPerm);
-      if (currentPerm === 'granted') {
-        setIsPushEnabled(true);
-        if (studentCode) {
-          saveBrowserNotificationEnabledPref(studentCode, true);
-        }
-      }
-    };
-
-    syncPermissionState();
-    window.addEventListener('focus', syncPermissionState);
-
-    let permStatus: PermissionStatus | null = null;
-    if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
-      navigator.permissions
-        .query({ name: 'notifications' as PermissionName })
-        .then((status) => {
-          permStatus = status;
-          status.onchange = () => {
-            syncPermissionState();
-          };
-        })
-        .catch(() => {
-          // Ignore if Permissions API not supported for notifications
-        });
-    }
-
-    return () => {
-      window.removeEventListener('focus', syncPermissionState);
-      if (permStatus) {
-        permStatus.onchange = null;
-      }
-    };
-  }, [isBrowserNotificationSupported, studentCode]);
 
   const eventsById = useMemo(() => {
     const map: Record<string, EventDoc> = {};
@@ -176,136 +132,64 @@ export const StudentPortal: React.FC = () => {
     return map;
   }, [myParticipations]);
 
-  const dispatchBrowserNotifications = useCallback(() => {
-    if (
-      !isBrowserNotificationSupported ||
-      !studentCode ||
-      !isPushEnabled ||
-      window.Notification.permission !== 'granted'
-    ) {
-      return;
-    }
-
-    const notifiedKeys = loadPushedNotificationKeys(studentCode);
-    const candidates = collectBrowserNotificationCandidates({
-      events,
-      myParticipations,
-      currentSemesterId: selectedSemesterId,
-      alreadyNotifiedKeys: notifiedKeys,
-      now: new Date(),
-    });
-
-    if (candidates.length === 0) return;
-
-    let hasNewDispatched = false;
-    candidates.forEach((candidate) => {
-      try {
-        const notif = new window.Notification(candidate.title, {
-          body: candidate.body,
-          icon: '/assets/aistudio/logo_h_c_vi_n_c502f5c5.png',
-          tag: `${studentCode}_${candidate.key}`,
-        });
-        notif.onclick = () => {
-          window.focus();
-          const targetEvent = eventsById[candidate.eventId];
-          if (targetEvent) {
-            setActiveTab('events');
-            setRegisterError(null);
-            setRegisterSuccess(null);
-            setSelectedEvent(targetEvent);
-          }
-          notif.close();
-        };
-        notifiedKeys.add(candidate.key);
-        hasNewDispatched = true;
-      } catch {
-        // Ignore browser notification creation errors
-      }
-    });
-
-    if (hasNewDispatched) {
-      savePushedNotificationKeys(studentCode, notifiedKeys);
-    }
-  }, [
-    isBrowserNotificationSupported,
-    studentCode,
-    isPushEnabled,
-    events,
-    myParticipations,
-    selectedSemesterId,
-    eventsById,
-  ]);
+  const notifSyncBucket = Math.floor(serverNow.getTime() / 5000);
 
   useEffect(() => {
-    dispatchBrowserNotifications();
-    const timer = window.setInterval(() => {
-      dispatchBrowserNotifications();
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, [dispatchBrowserNotifications]);
-
-  const handleRequestOrToggleBrowserPush = async () => {
-    setPushFeedbackMessage(null);
-    if (!isBrowserNotificationSupported) {
-      setPushFeedbackMessage('Trình duyệt hiện tại không hỗ trợ Web Notification API.');
-      return;
-    }
-
-    const currentPerm = window.Notification.permission;
-    setNotificationPermission(currentPerm);
-
-    if (currentPerm === 'default') {
-      try {
-        const perm = await window.Notification.requestPermission();
-        setNotificationPermission(perm);
-        if (perm === 'granted') {
-          setIsPushEnabled(true);
-          saveBrowserNotificationEnabledPref(studentCode, true);
-          setPushFeedbackMessage('Đã bật thông báo đẩy trình duyệt thành công.');
-        } else if (perm === 'denied') {
-          setPushFeedbackMessage(
-            'Bạn đã từ chối quyền thông báo. Vui lòng bật lại quyền thông báo trên thanh địa chỉ trình duyệt.'
-          );
-        }
-      } catch {
-        setPushFeedbackMessage('Không thể yêu cầu quyền thông báo trên trình duyệt này.');
+    if (!studentCode) return;
+    setWebNotifications((prev) => {
+      const synced = syncStudentWebNotifications({
+        studentCode,
+        events,
+        myParticipations,
+        currentSemesterId: selectedSemesterId,
+        existingItems: prev,
+        now: serverNow,
+      });
+      if (synced.hasNewItems) {
+        setBannerDismissed(false);
+        return synced.items;
       }
-      return;
-    }
+      return prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentCode, events, myParticipations, selectedSemesterId, notifSyncBucket]);
 
-    if (currentPerm === 'denied') {
-      setPushFeedbackMessage(
-        'Quyền thông báo đang bị chặn trên trình duyệt. Hãy nhấn vào biểu tượng ổ khóa cạnh thanh địa chỉ để cho phép thông báo.'
-      );
-      return;
-    }
+  const unreadNotifications = useMemo(
+    () => webNotifications.filter((item) => !item.isRead),
+    [webNotifications]
+  );
+  const hasUnreadNotifications = unreadNotifications.length > 0;
 
-    const nextEnabled = !isPushEnabled;
-    setIsPushEnabled(nextEnabled);
-    saveBrowserNotificationEnabledPref(studentCode, nextEnabled);
-    setPushFeedbackMessage(
-      nextEnabled
-        ? 'Đã bật lại thông báo đẩy trình duyệt cho tài khoản của bạn.'
-        : 'Đã tạm tắt thông báo đẩy trình duyệt trên thiết bị này.'
-    );
+  const handleMarkAllNotificationsRead = () => {
+    if (!studentCode) return;
+    setWebNotifications((prev) => markAllStudentWebNotificationsRead(studentCode, prev));
+    setBannerDismissed(true);
   };
+
+  useEffect(() => {
+    if (activeTab === 'notifications' && hasUnreadNotifications && studentCode) {
+      setWebNotifications((prev) => markAllStudentWebNotificationsRead(studentCode, prev));
+      setBannerDismissed(true);
+    }
+  }, [activeTab, hasUnreadNotifications, studentCode]);
 
   const filteredEvents = useMemo(() => {
     return events
       .filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId)
       .filter((e) => {
+        const effStatus = getEffectiveEventStatus(e, serverNow);
         if (statusFilter === 'all') return true;
         if (statusFilter === 'upcoming') {
-          return e.status === 'upcoming' || e.status === 'ongoing';
+          return effStatus === 'upcoming' || effStatus === 'ongoing';
         }
-        return e.status === 'reviewing' || e.status === 'finalized';
+        return effStatus === 'reviewing' || effStatus === 'finalized';
       })
       .sort((a, b) => {
         const da = toDateObject(a.eventDate)?.getTime() || 0;
         const db = toDateObject(b.eventDate)?.getTime() || 0;
         return db - da;
       });
-  }, [events, selectedSemesterId, statusFilter]);
+  }, [events, selectedSemesterId, statusFilter, serverNow]);
 
   const totalApprovedPoints = useMemo(
     () =>
@@ -350,7 +234,8 @@ export const StudentPortal: React.FC = () => {
 
   const renderPersonalParticipationState = (evt: EventDoc) => {
     const myPart = myParticipationByEventId[evt.id];
-    const isEnded = evt.status === 'finalized' || evt.status === 'reviewing';
+    const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
+    const isEnded = effectiveStatus === 'finalized' || effectiveStatus === 'reviewing';
 
     if (myPart) {
       const summary = getParticipationResultSummary(myPart, evt.points);
@@ -513,6 +398,57 @@ export const StudentPortal: React.FC = () => {
         </div>
       </header>
 
+      {/* Banner thông báo nổi ở giữa phía trên màn hình (chỉ hiện khi có thông báo chưa đọc) */}
+      {hasUnreadNotifications && !bannerDismissed && activeTab !== 'notifications' && (
+        <div
+          role="region"
+          aria-label="Thông báo chưa đọc"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-lg bg-[#FFFFFF] border border-[#FECACA] shadow-lg rounded-2xl overflow-hidden"
+        >
+          <div className="px-4 py-2.5 bg-[#FEF2F2] border-b border-[#FECACA] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="w-4 h-4 text-[#DC2626] shrink-0" />
+              <span className="text-xs font-bold text-[#9A3412] truncate">
+                Thông báo mới
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleMarkAllNotificationsRead}
+                className="h-7 px-2.5 text-[11px] font-semibold bg-[#FFFFFF] hover:bg-[#FFF7ED] text-[#DC2626] border border-[#FECACA] rounded-lg transition-colors cursor-pointer"
+              >
+                Đã đọc
+              </button>
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                aria-label="Đóng banner thông báo"
+                className="w-7 h-7 rounded-lg hover:bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <ul className="max-h-52 overflow-y-auto divide-y divide-[#EFE6E0]">
+            {unreadNotifications.map((item) => (
+              <li key={item.key} className="px-4 py-2.5 bg-[#FFFFFF]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-bold text-[#1C1917] leading-snug">
+                    {item.title}
+                  </div>
+                  <span className="font-mono text-[10px] text-[#78716C] shrink-0 tabular-nums">
+                    {formatDateVN(item.createdAt, true)}
+                  </span>
+                </div>
+                <p className="text-xs text-[#78716C] mt-0.5 leading-snug">{item.body}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Main Content Container */}
       <main className="max-w-3xl w-full mx-auto px-4 pt-4 flex-1">
         {/* TAB 1: SỰ KIỆN */}
@@ -567,44 +503,6 @@ export const StudentPortal: React.FC = () => {
                 ))}
               </div>
 
-              {/* Chỉ hiển thị phần giải thích và nút bật khi trình duyệt chưa cho phép thông báo */}
-              {!(notificationPermission === 'granted' && isPushEnabled) && (
-                <div className="pt-3 border-t border-[#EFE6E0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <BellOff className="w-4 h-4 text-[#78716C] shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#1C1917]">
-                        {!isBrowserNotificationSupported
-                          ? 'Trình duyệt không hỗ trợ thông báo đẩy'
-                          : notificationPermission === 'denied'
-                            ? 'Thông báo đẩy trình duyệt đang bị chặn'
-                            : 'Thông báo đẩy nhắc nhở sự kiện qua trình duyệt'}
-                      </div>
-                      <p className="text-xs text-[#78716C] mt-0.5 leading-relaxed">
-                        {notificationPermission === 'denied'
-                          ? 'Mở khóa quyền Thông báo trên thanh địa chỉ trình duyệt để nhận nhắc nhở khi mở cổng đăng ký, mở Check-in/out và duyệt ảnh.'
-                          : 'Tự động thông báo khi sự kiện mở cổng đăng ký, mở Check-in/Check-out hoặc có kết quả duyệt ảnh điểm danh.'}
-                      </p>
-                      {pushFeedbackMessage && (
-                        <p className="text-xs font-medium text-[#15803D] mt-1">
-                          {pushFeedbackMessage}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {isBrowserNotificationSupported && (
-                    <button
-                      type="button"
-                      onClick={handleRequestOrToggleBrowserPush}
-                      className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA]"
-                    >
-                      <Bell className="w-3.5 h-3.5" />
-                      <span>Bật thông báo trình duyệt</span>
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
 
             {filteredEvents.length === 0 ? (
@@ -617,7 +515,8 @@ export const StudentPortal: React.FC = () => {
             ) : (
               <div className="space-y-3">
                 {filteredEvents.map((evt) => {
-                  const statusMeta = EVENT_STATUS_LABELS[evt.status];
+                  const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
+                  const statusMeta = EVENT_STATUS_LABELS[effectiveStatus];
                   const personalState = renderPersonalParticipationState(evt);
 
                   return (
@@ -765,7 +664,53 @@ export const StudentPortal: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: CÁ NHÂN */}
+        {/* TAB 3: THÔNG BÁO (CHỈ XEM) */}
+        {activeTab === 'notifications' && (
+          <div className="space-y-4">
+            <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-[#EFE6E0] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#DC2626]" />
+                  <h2 className="text-sm font-bold text-[#1C1917]">Thông báo</h2>
+                </div>
+                {hasUnreadNotifications && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllNotificationsRead}
+                    className="h-8 px-3 text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] rounded-lg transition-colors cursor-pointer"
+                  >
+                    Đã đọc
+                  </button>
+                )}
+              </div>
+
+              {webNotifications.length === 0 ? (
+                <div className="p-10 text-center">
+                  <Bell className="w-8 h-8 text-[#78716C] mx-auto mb-2" />
+                  <p className="text-sm font-semibold text-[#1C1917]">Chưa có thông báo</p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-[#EFE6E0]">
+                  {webNotifications.map((item) => (
+                    <li key={item.key} className="px-4 py-3.5 bg-[#FFFFFF]">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="text-sm font-semibold text-[#1C1917] leading-snug">
+                          {item.title}
+                        </div>
+                        <span className="font-mono text-[11px] text-[#78716C] shrink-0 tabular-nums">
+                          {formatDateVN(item.createdAt, true)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#78716C] mt-1 leading-snug">{item.body}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: CÁ NHÂN */}
         {activeTab === 'profile' && (
           <div className="space-y-4">
             {/* Thông tin sinh viên (Chỉ đọc) */}
@@ -970,20 +915,11 @@ export const StudentPortal: React.FC = () => {
       {/* Màn hình Chi tiết sự kiện */}
       {selectedEvent && (() => {
         const activeEvt = eventsById[selectedEvent.id] || selectedEvent;
+        const activeEffectiveStatus = getEffectiveEventStatus(activeEvt, serverNow);
         const myPart = myParticipationByEventId[activeEvt.id];
-        const regWindow = evaluateEventRegistrationWindow(activeEvt);
-        const ciWindow = evaluateFlexibleWindow({
-          isToggleOpen: activeEvt.isCheckInOpen,
-          startAt: activeEvt.checkInStartAt,
-          endAt: activeEvt.checkInEndAt,
-          durationMinutes: activeEvt.checkInDurationMinutes,
-        });
-        const coWindow = evaluateFlexibleWindow({
-          isToggleOpen: activeEvt.isCheckOutOpen,
-          startAt: activeEvt.checkOutStartAt,
-          endAt: activeEvt.checkOutEndAt,
-          durationMinutes: activeEvt.checkOutDurationMinutes,
-        });
+        const regWindow = evaluateEventRegistrationWindow(activeEvt, serverNow);
+        const ciWindow = evaluateCheckInWindow(activeEvt, serverNow);
+        const coWindow = evaluateCheckOutWindow(activeEvt, serverNow);
 
         const ciStatus =
           myPart?.checkInStatus || (myPart?.checkInAt ? 'pending_review' : 'none');
@@ -1057,10 +993,10 @@ export const StudentPortal: React.FC = () => {
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <span
                       className={`text-xs font-bold ${
-                        EVENT_STATUS_LABELS[activeEvt.status].colorClass
+                        EVENT_STATUS_LABELS[activeEffectiveStatus].colorClass
                       }`}
                     >
-                      {EVENT_STATUS_LABELS[activeEvt.status].text}
+                      {EVENT_STATUS_LABELS[activeEffectiveStatus].text}
                     </span>
                     <span className="tabular-nums text-sm font-bold text-[#15803D]">
                       +{formatPoints(activeEvt.points)} điểm rèn luyện
@@ -1128,10 +1064,14 @@ export const StudentPortal: React.FC = () => {
                             >
                               {regWindow.isOpen ? 'Đang mở đăng ký' : 'Đã đóng đăng ký'}
                             </span>
-                            <span>·</span>
-                            <span className="font-mono text-[11px] text-[#78716C]">
-                              {regWindow.detail}
-                            </span>
+                            {regWindow.detail && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono text-[11px] text-[#78716C]">
+                                  {regWindow.detail}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       )}
@@ -1228,8 +1168,12 @@ export const StudentPortal: React.FC = () => {
                                 }
                               >
                                 {ciWindow.label}
-                              </span>{' '}
-                              · <span className="font-mono">{ciWindow.detail}</span>
+                              </span>
+                              {ciWindow.detail && (
+                                <>
+                                  {' '}· <span className="font-mono">{ciWindow.detail}</span>
+                                </>
+                              )}
                             </div>
                             {myPart.checkInAt && (
                               <div className="mt-0.5 text-[11px] font-mono text-[#78716C]">
@@ -1337,8 +1281,12 @@ export const StudentPortal: React.FC = () => {
                                 }
                               >
                                 {coWindow.label}
-                              </span>{' '}
-                              · <span className="font-mono">{coWindow.detail}</span>
+                              </span>
+                              {coWindow.detail && (
+                                <>
+                                  {' '}· <span className="font-mono">{coWindow.detail}</span>
+                                </>
+                              )}
                             </div>
                             {myPart.checkOutAt && (
                               <div className="mt-0.5 text-[11px] font-mono text-[#78716C]">
@@ -1517,7 +1465,7 @@ export const StudentPortal: React.FC = () => {
         aria-label="Điều hướng phân hệ sinh viên"
         className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#FFFFFF] border-t border-[#EFE6E0]"
       >
-        <div className="max-w-lg mx-auto h-full grid grid-cols-3">
+        <div className="max-w-xl mx-auto h-full grid grid-cols-4">
           <button
             type="button"
             onClick={() => setActiveTab('events')}
@@ -1528,7 +1476,7 @@ export const StudentPortal: React.FC = () => {
             }`}
           >
             {activeTab === 'events' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-[#DC2626] rounded-b-full" />
+              <span className="absolute top-0 inset-x-5 h-0.5 bg-[#DC2626] rounded-b-full" />
             )}
             <Calendar className="w-5 h-5" />
             <span className="text-[11px] mt-1">Sự kiện</span>
@@ -1544,10 +1492,35 @@ export const StudentPortal: React.FC = () => {
             }`}
           >
             {activeTab === 'points' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-[#DC2626] rounded-b-full" />
+              <span className="absolute top-0 inset-x-5 h-0.5 bg-[#DC2626] rounded-b-full" />
             )}
             <Award className="w-5 h-5" />
             <span className="text-[11px] mt-1">Điểm rèn luyện</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('notifications')}
+            aria-label="Thông báo"
+            className={`relative flex flex-col items-center justify-center min-h-[48px] transition-colors cursor-pointer ${
+              activeTab === 'notifications'
+                ? 'text-[#DC2626] font-bold'
+                : 'text-[#78716C] hover:text-[#DC2626] font-medium'
+            }`}
+          >
+            {activeTab === 'notifications' && (
+              <span className="absolute top-0 inset-x-5 h-0.5 bg-[#DC2626] rounded-b-full" />
+            )}
+            <span className="relative inline-flex">
+              <Bell className="w-5 h-5" />
+              {hasUnreadNotifications && (
+                <span
+                  aria-label="Có thông báo chưa đọc"
+                  className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#DC2626] ring-2 ring-[#FFFFFF]"
+                />
+              )}
+            </span>
+            <span className="text-[11px] mt-1">Thông báo</span>
           </button>
 
           <button
@@ -1560,7 +1533,7 @@ export const StudentPortal: React.FC = () => {
             }`}
           >
             {activeTab === 'profile' && (
-              <span className="absolute top-0 inset-x-8 h-0.5 bg-[#DC2626] rounded-b-full" />
+              <span className="absolute top-0 inset-x-5 h-0.5 bg-[#DC2626] rounded-b-full" />
             )}
             <User className="w-5 h-5" />
             <span className="text-[11px] mt-1">Cá nhân</span>
