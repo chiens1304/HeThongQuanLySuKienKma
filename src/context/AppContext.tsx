@@ -50,6 +50,7 @@ import {
   evaluateCheckInWindow,
   evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
+  getEffectiveEventPointsForParticipation,
   isUsingDefaultPassword,
   loadPendingRegistrationProfile,
   loadStudentWebNotifications,
@@ -197,7 +198,8 @@ interface AppContextValue {
     fullName: string;
     className: string;
     note: string;
-    attendanceLevel?: 'full' | 'half';
+    attendanceLevel?: 'full' | 'half' | 'none';
+    customMaxPoints?: number | null;
   }) => Promise<void>;
   removeParticipation: (eventId: string, studentCode: string) => Promise<void>;
   registerForEvent: (eventId: string) => Promise<void>;
@@ -909,6 +911,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             checkOutAt: data.checkOutAt || null,
             checkOutStatus: (data.checkOutStatus as MilestoneReviewStatus) || null,
             attendanceLevel: (data.attendanceLevel as AttendanceLevel) || null,
+            customMaxPoints:
+              typeof data.customMaxPoints === 'number'
+                ? cleanDecimalPoints(data.customMaxPoints)
+                : null,
             earnedPoints:
               typeof data.earnedPoints === 'number'
                 ? cleanDecimalPoints(data.earnedPoints)
@@ -1819,6 +1825,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const code = normalizeStudentCode(row.studentCode);
         const partId = `${eventId}_${code}`;
         const existingPart = updatedParticipationsMap.get(partId);
+        const studentMaxPts = getEffectiveEventPointsForParticipation(existingPart, fullPts);
         updatedParticipationsMap.set(partId, {
           id: partId,
           eventId,
@@ -1832,14 +1839,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           registeredAt: existingPart?.registeredAt || now,
           checkInPhotoPath: existingPart?.checkInPhotoPath || null,
           checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+          checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
           checkInAt: existingPart?.checkInAt || now,
           checkInStatus: 'approved',
           checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
           checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+          checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
           checkOutAt: existingPart?.checkOutAt || now,
           checkOutStatus: 'approved',
           attendanceLevel: 'full',
-          earnedPoints: fullPts,
+          customMaxPoints:
+            typeof existingPart?.customMaxPoints === 'number'
+              ? cleanDecimalPoints(existingPart.customMaxPoints)
+              : null,
+          earnedPoints: studentMaxPts,
           reviewedBy: adminCode,
           reviewedAt: now,
         });
@@ -1881,6 +1894,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         for (const row of chunk) {
           const code = normalizeStudentCode(row.studentCode);
           const partId = `${eventId}_${code}`;
+          const existingPart = participations.find((p) => p.id === partId);
+          const studentMaxPts = getEffectiveEventPointsForParticipation(existingPart, fullPts);
           const partRef = doc(db, 'participations', partId);
 
           batch.set(partRef, {
@@ -1892,17 +1907,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             note: (row.note || '').slice(0, 500),
             source: 'excel_import',
             status: 'approved',
-            registeredAt: serverTimestamp(),
-            checkInPhotoPath: null,
-            checkInPhotoUrl: null,
-            checkInAt: serverTimestamp(),
+            registeredAt: existingPart?.registeredAt || serverTimestamp(),
+            checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+            checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+            checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
+            checkInAt: existingPart?.checkInAt || serverTimestamp(),
             checkInStatus: 'approved',
-            checkOutPhotoPath: null,
-            checkOutPhotoUrl: null,
-            checkOutAt: serverTimestamp(),
+            checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+            checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+            checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
+            checkOutAt: existingPart?.checkOutAt || serverTimestamp(),
             checkOutStatus: 'approved',
             attendanceLevel: 'full',
-            earnedPoints: fullPts,
+            customMaxPoints:
+              typeof existingPart?.customMaxPoints === 'number'
+                ? cleanDecimalPoints(existingPart.customMaxPoints)
+                : null,
+            earnedPoints: studentMaxPts,
             reviewedBy: adminCode,
             reviewedAt: serverTimestamp(),
           });
@@ -1940,7 +1961,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Điểm danh thủ công: Hỗ trợ chọn mức độ "Tham gia đủ" (100% điểm) hoặc "Tham gia một nửa" (50% điểm, giữ số thập phân)
+   * Điểm danh thủ công & sửa mức điểm riêng cho từng sinh viên:
+   * - Hỗ trợ tùy chỉnh điểm rèn luyện tối đa riêng cho sinh viên (customMaxPoints)
+   * - Hỗ trợ chọn mức độ "Tham gia đủ" (100%), "Tham gia một nửa" (50%), hoặc giữ nguyên chưa ghi nhận ('none')
    */
   const upsertManualParticipation = async (params: {
     eventId: string;
@@ -1948,7 +1971,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fullName: string;
     className: string;
     note: string;
-    attendanceLevel?: 'full' | 'half';
+    attendanceLevel?: 'full' | 'half' | 'none';
+    customMaxPoints?: number | null;
   }) => {
     const targetEvent = events.find((e) => e.id === params.eventId);
     if (!targetEvent) throw new Error('Không tìm thấy sự kiện.');
@@ -1959,13 +1983,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanNote = params.note.trim().slice(0, 500);
     const partId = `${params.eventId}_${code}`;
     const adminCode = currentUser?.studentCode || 'ADMIN';
-    const level: 'full' | 'half' = params.attendanceLevel === 'half' ? 'half' : 'full';
-    const earnedPts =
-      level === 'half'
-        ? cleanDecimalPoints(targetEvent.points / 2)
-        : cleanDecimalPoints(targetEvent.points);
+    const level: AttendanceLevel =
+      params.attendanceLevel === 'half'
+        ? 'half'
+        : params.attendanceLevel === 'none'
+        ? 'none'
+        : 'full';
 
+    const defaultEventPts = cleanDecimalPoints(targetEvent.points);
     const existingPart = participations.find((p) => p.id === partId);
+
+    let normalizedCustomMax: number | null = null;
+    if (
+      typeof params.customMaxPoints === 'number' &&
+      Number.isFinite(params.customMaxPoints)
+    ) {
+      const clamped = cleanDecimalPoints(Math.max(0, Math.min(1000, params.customMaxPoints)));
+      normalizedCustomMax = clamped !== defaultEventPts ? clamped : null;
+    } else if (
+      params.customMaxPoints === undefined &&
+      typeof existingPart?.customMaxPoints === 'number'
+    ) {
+      const existingCustom = cleanDecimalPoints(existingPart.customMaxPoints);
+      normalizedCustomMax = existingCustom !== defaultEventPts ? existingCustom : null;
+    }
+
+    const effectiveMaxPts =
+      normalizedCustomMax !== null ? normalizedCustomMax : defaultEventPts;
+
+    const earnedPts =
+      level === 'full'
+        ? effectiveMaxPts
+        : level === 'half'
+        ? cleanDecimalPoints(effectiveMaxPts / 2)
+        : 0;
+
+    const nextStatus =
+      level === 'none'
+        ? existingPart &&
+          (existingPart.status === 'pending_review' || existingPart.status === 'rejected')
+          ? existingPart.status
+          : 'registered'
+        : 'approved';
+
+    const nextSource = level === 'none' ? existingPart?.source || 'manual' : 'manual';
+
+    const nextCheckInStatus: MilestoneReviewStatus =
+      level === 'none'
+        ? existingPart?.checkInStatus === 'approved'
+          ? 'none'
+          : existingPart?.checkInStatus || 'none'
+        : 'approved';
+
+    const nextCheckOutStatus: MilestoneReviewStatus =
+      level === 'full'
+        ? 'approved'
+        : level === 'none'
+        ? existingPart?.checkOutStatus === 'approved'
+          ? 'none'
+          : existingPart?.checkOutStatus || 'none'
+        : existingPart?.checkOutStatus === 'approved'
+        ? 'none'
+        : existingPart?.checkOutStatus || 'none';
 
     if (isDemoMode) {
       const now = new Date();
@@ -1980,18 +2059,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fullName: cleanName,
             className: cleanClass,
             note: cleanNote,
-            source: 'manual',
-            status: 'approved',
+            source: nextSource,
+            status: nextStatus,
             registeredAt: existingPart?.registeredAt || now,
             checkInPhotoPath: existingPart?.checkInPhotoPath || null,
             checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
-            checkInAt: existingPart?.checkInAt || now,
-            checkInStatus: 'approved',
+            checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
+            checkInAt:
+              level === 'none' ? existingPart?.checkInAt || null : existingPart?.checkInAt || now,
+            checkInStatus: nextCheckInStatus,
             checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
             checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
-            checkOutAt: level === 'full' ? existingPart?.checkOutAt || now : existingPart?.checkOutAt || null,
-            checkOutStatus: level === 'full' ? 'approved' : existingPart?.checkOutStatus || 'none',
+            checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
+            checkOutAt:
+              level === 'full'
+                ? existingPart?.checkOutAt || now
+                : existingPart?.checkOutAt || null,
+            checkOutStatus: nextCheckOutStatus,
             attendanceLevel: level,
+            customMaxPoints: normalizedCustomMax,
             earnedPoints: earnedPts,
             reviewedBy: adminCode,
             reviewedAt: now,
@@ -2030,21 +2116,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fullName: cleanName,
         className: cleanClass,
         note: cleanNote,
-        source: 'manual',
-        status: 'approved',
+        source: nextSource,
+        status: nextStatus,
         registeredAt: existingPart?.registeredAt || serverTimestamp(),
         checkInPhotoPath: existingPart?.checkInPhotoPath || null,
         checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
-        checkInAt: existingPart?.checkInAt || serverTimestamp(),
-        checkInStatus: 'approved',
+        checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
+        checkInAt:
+          level === 'none'
+            ? existingPart?.checkInAt || null
+            : existingPart?.checkInAt || serverTimestamp(),
+        checkInStatus: nextCheckInStatus,
         checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
         checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+        checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
         checkOutAt:
           level === 'full'
             ? existingPart?.checkOutAt || serverTimestamp()
             : existingPart?.checkOutAt || null,
-        checkOutStatus: level === 'full' ? 'approved' : existingPart?.checkOutStatus || 'none',
+        checkOutStatus: nextCheckOutStatus,
         attendanceLevel: level,
+        customMaxPoints: normalizedCustomMax,
         earnedPoints: earnedPts,
         reviewedBy: adminCode,
         reviewedAt: serverTimestamp(),
@@ -2424,10 +2516,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    const effectiveEventPts = getEffectiveEventPointsForParticipation(
+      existingPart,
+      targetEvent.points
+    );
     const evaluation = computeAttendanceAndPoints(
       nextCiStatus,
       nextCoStatus,
-      targetEvent.points
+      effectiveEventPts
     );
 
     const nextCiPath =
@@ -2553,7 +2649,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const evalRes = computeAttendanceAndPoints(
             effectiveCi,
             effectiveCo,
-            targetEvent.points
+            getEffectiveEventPointsForParticipation(p, targetEvent.points)
           );
 
           return {
@@ -2592,7 +2688,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const evalRes = computeAttendanceAndPoints(
           effectiveCi,
           effectiveCo,
-          targetEvent.points
+          getEffectiveEventPointsForParticipation(p, targetEvent.points)
         );
 
         batch.update(doc(db, 'participations', p.id), {

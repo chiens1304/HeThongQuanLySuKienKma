@@ -42,6 +42,7 @@ import {
   formatDateVN,
   formatPoints,
   formatUserFacingErrorMessage,
+  getEffectiveEventPointsForParticipation,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   isValidStudentCodeFormat,
@@ -196,7 +197,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   const [manualCode, setManualCode] = useState<string>('');
   const [manualName, setManualName] = useState<string>('');
   const [manualClass, setManualClass] = useState<string>('');
-  const [manualLevel, setManualLevel] = useState<'full' | 'half'>('full');
+  const [manualMaxPoints, setManualMaxPoints] = useState<string>('');
+  const [manualLevel, setManualLevel] = useState<'full' | 'half' | 'none'>('full');
+  const [manualEditingExistingUnapproved, setManualEditingExistingUnapproved] =
+    useState<boolean>(false);
   const [manualNote, setManualNote] = useState<string>('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualSaving, setManualSaving] = useState<boolean>(false);
@@ -625,22 +629,42 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     );
   };
 
-  // Tự động điền Họ tên & Lớp khi nhập MSSV trong modal Điểm danh thủ công
+  const parsedManualMaxPoints = (() => {
+    const normalized = manualMaxPoints.trim().replace(',', '.');
+    if (!normalized) return cleanDecimalPoints(currentEvent.points);
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || num < 0 || num > 1000) return null;
+    return cleanDecimalPoints(num);
+  })();
+  const previewManualMaxPoints =
+    parsedManualMaxPoints !== null
+      ? parsedManualMaxPoints
+      : cleanDecimalPoints(currentEvent.points);
+  const isCustomManualMaxPoints =
+    previewManualMaxPoints !== cleanDecimalPoints(currentEvent.points);
+
+  // Tự động điền Họ tên, Lớp & mức điểm hiện có khi nhập MSSV trong modal Điểm danh thủ công
   const handleManualCodeChange = (raw: string) => {
     const upper = raw.toUpperCase();
     setManualCode(upper);
     setManualError(null);
     const normalized = normalizeStudentCode(upper);
+    const foundPart = eventParticipations.find((p) => p.studentCode === normalized);
     const foundUser = users.find((u) => u.studentCode === normalized);
     if (foundUser) {
       setManualName(foundUser.fullName);
       setManualClass(foundUser.className);
+    } else if (foundPart) {
+      setManualName(foundPart.fullName);
+      setManualClass(foundPart.className);
+    }
+    if (foundPart) {
+      const partSummary = getParticipationResultSummary(foundPart, currentEvent.points);
+      setManualMaxPoints(String(partSummary.maxPoints));
+      setManualEditingExistingUnapproved(partSummary.attendanceLevel === 'none');
     } else {
-      const foundPart = eventParticipations.find((p) => p.studentCode === normalized);
-      if (foundPart) {
-        setManualName(foundPart.fullName);
-        setManualClass(foundPart.className);
-      }
+      setManualMaxPoints(String(cleanDecimalPoints(currentEvent.points)));
+      setManualEditingExistingUnapproved(false);
     }
   };
 
@@ -656,6 +680,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       setManualError('Vui lòng nhập đầy đủ Họ và tên và Lớp của sinh viên.');
       return;
     }
+    if (parsedManualMaxPoints === null) {
+      setManualError('Mức điểm rèn luyện không hợp lệ (từ 0 đến 1000).');
+      return;
+    }
 
     setManualSaving(true);
     try {
@@ -668,24 +696,35 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           manualNote.trim() ||
           (manualLevel === 'full'
             ? 'Điểm danh thủ công (Tham gia đủ 100% điểm)'
-            : 'Điểm danh thủ công (Tham gia một nửa 50% điểm)'),
+            : manualLevel === 'half'
+            ? 'Điểm danh thủ công (Tham gia một nửa 50% điểm)'
+            : ''),
         attendanceLevel: manualLevel,
+        customMaxPoints: parsedManualMaxPoints,
       });
       const earnedPts =
-        manualLevel === 'half'
-          ? cleanDecimalPoints(currentEvent.points / 2)
-          : cleanDecimalPoints(currentEvent.points);
+        manualLevel === 'full'
+          ? parsedManualMaxPoints
+          : manualLevel === 'half'
+          ? cleanDecimalPoints(parsedManualMaxPoints / 2)
+          : 0;
       setBannerMsg(
-        `Đã ghi nhận điểm danh thủ công cho ${manualName.trim()} (${code}): ${
-          manualLevel === 'full' ? 'Tham gia đủ' : 'Tham gia một nửa'
-        } (+${formatPoints(earnedPts)} điểm).`
+        manualLevel === 'none'
+          ? `Đã cập nhật mức điểm tối đa cho ${manualName.trim()} (${code}): +${formatPoints(
+              parsedManualMaxPoints
+            )} điểm.`
+          : `Đã cập nhật điểm cho ${manualName.trim()} (${code}): ${
+              manualLevel === 'full' ? 'Tham gia đủ' : 'Tham gia một nửa'
+            } (+${formatPoints(earnedPts)} / ${formatPoints(parsedManualMaxPoints)} điểm).`
       );
       setShowManualModal(false);
       setManualCode('');
       setManualName('');
       setManualClass('');
+      setManualMaxPoints(String(cleanDecimalPoints(currentEvent.points)));
       setManualNote('');
       setManualLevel('full');
+      setManualEditingExistingUnapproved(false);
     } catch (err: unknown) {
       setManualError(formatUserFacingErrorMessage(err));
     } finally {
@@ -826,6 +865,13 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           <button
             type="button"
             onClick={() => {
+              setManualCode('');
+              setManualName('');
+              setManualClass('');
+              setManualNote('');
+              setManualMaxPoints(String(cleanDecimalPoints(currentEvent.points)));
+              setManualLevel('full');
+              setManualEditingExistingUnapproved(false);
               setManualError(null);
               setShowManualModal(true);
             }}
@@ -1542,9 +1588,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                             >
                               {summary.resultLabel}
                             </div>
-                            <div className="font-mono font-bold text-[#1C1917] mt-0.5">
-                              +{formatPoints(summary.earnedPoints)} /{' '}
-                              {formatPoints(currentEvent.points)} điểm
+                            <div className="font-mono font-bold text-[#1C1917] mt-0.5 flex items-center gap-1.5">
+                              <span>
+                                +{formatPoints(summary.earnedPoints)} /{' '}
+                                {formatPoints(summary.maxPoints)} điểm
+                              </span>
+                              {summary.hasCustomMaxPoints && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-sans font-bold rounded bg-[#FFF7ED] text-[#9A3412] border border-[#FED7AA]">
+                                  Riêng
+                                </span>
+                              )}
                             </div>
                           </td>
 
@@ -1576,11 +1629,23 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const effectiveMax = getEffectiveEventPointsForParticipation(
+                                    p,
+                                    currentEvent.points
+                                  );
                                   setManualCode(p.studentCode);
                                   setManualName(p.fullName);
                                   setManualClass(p.className);
+                                  setManualMaxPoints(String(effectiveMax));
                                   setManualLevel(
-                                    summary.attendanceLevel === 'half' ? 'half' : 'full'
+                                    summary.attendanceLevel === 'half'
+                                      ? 'half'
+                                      : summary.attendanceLevel === 'full'
+                                      ? 'full'
+                                      : 'none'
+                                  );
+                                  setManualEditingExistingUnapproved(
+                                    summary.attendanceLevel === 'none'
                                   );
                                   setManualNote(p.note || '');
                                   setManualError(null);
@@ -1821,6 +1886,50 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 />
               </div>
 
+              {/* Mức điểm rèn luyện tối đa riêng cho sinh viên */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="manual-max-points-input"
+                    className="block text-xs font-semibold text-[#1C1917]"
+                  >
+                    Điểm rèn luyện tối đa (100%) <span className="text-[#DC2626]">*</span>
+                  </label>
+                  {isCustomManualMaxPoints && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setManualMaxPoints(String(cleanDecimalPoints(currentEvent.points)))
+                      }
+                      className="text-[11px] font-semibold text-[#DC2626] hover:text-[#B91C1C] cursor-pointer"
+                    >
+                      Mặc định (+{formatPoints(currentEvent.points)})
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="manual-max-points-input"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.5"
+                    min="0"
+                    max="1000"
+                    required
+                    value={manualMaxPoints}
+                    onChange={(e) => {
+                      setManualMaxPoints(e.target.value);
+                      setManualError(null);
+                    }}
+                    placeholder={String(cleanDecimalPoints(currentEvent.points))}
+                    className="w-full h-10 pl-3 pr-14 text-sm font-mono font-bold bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#78716C] pointer-events-none">
+                    điểm
+                  </span>
+                </div>
+              </div>
+
               {/* Lựa chọn Mức độ ghi nhận điểm (Tham gia đủ 100% hoặc Tham gia một nửa 50%) */}
               <div>
                 <span className="block text-xs font-semibold text-[#1C1917] mb-1.5">
@@ -1838,7 +1947,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   >
                     <div className="text-xs font-bold">Tham gia đủ (100% điểm)</div>
                     <div className="text-sm font-mono font-bold text-[#15803D] mt-0.5">
-                      +{formatPoints(currentEvent.points)} điểm
+                      +{formatPoints(previewManualMaxPoints)} điểm
                     </div>
                   </button>
 
@@ -1853,10 +1962,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                   >
                     <div className="text-xs font-bold">Tham gia một nửa (50% điểm)</div>
                     <div className="text-sm font-mono font-bold text-[#B45309] mt-0.5">
-                      +{formatPoints(cleanDecimalPoints(currentEvent.points / 2))} điểm
+                      +{formatPoints(cleanDecimalPoints(previewManualMaxPoints / 2))} điểm
                     </div>
                   </button>
                 </div>
+
+                {manualEditingExistingUnapproved && (
+                  <button
+                    type="button"
+                    onClick={() => setManualLevel('none')}
+                    className={`mt-2 w-full px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                      manualLevel === 'none'
+                        ? 'border-[#DC2626] bg-[#FEF2F2] text-[#1C1917]'
+                        : 'border-[#E7E5E4] hover:bg-[#FAF7F5] text-[#78716C]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      Chưa ghi nhận tham gia (chỉ lưu mức điểm riêng)
+                    </span>
+                    <span className="text-xs font-mono font-bold text-[#78716C]">0 điểm</span>
+                  </button>
+                )}
               </div>
 
               <div>

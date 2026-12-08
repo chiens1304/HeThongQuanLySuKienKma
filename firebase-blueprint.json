@@ -309,6 +309,10 @@
           "enum": ["none", "half", "full"],
           "description": "Mức độ tham gia: full (100% điểm), half (50% điểm), none (0 điểm)"
         },
+        "customMaxPoints": {
+          "type": "number",
+          "description": "Mức điểm rèn luyện tối đa riêng cho sinh viên này (ghi đè điểm mặc định sự kiện nếu khác null)"
+        },
         "earnedPoints": {
           "type": "number",
           "description": "Điểm rèn luyện thực nhận (chấp nhận cả số nguyên và số thập phân)"

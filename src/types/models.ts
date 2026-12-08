@@ -94,6 +94,7 @@ export interface ParticipationDoc {
   checkOutStatus?: MilestoneReviewStatus | null;
   // Kết quả tham gia & điểm rèn luyện (hỗ trợ số thập phân 0.5, 1.5, 2.5...)
   attendanceLevel?: AttendanceLevel | null;
+  customMaxPoints?: number | null;
   earnedPoints?: number | null;
   reviewedBy: string | null;
   reviewedAt: Timestamp | Date | null;

@@ -300,6 +300,25 @@ export function computeAttendanceAndPoints(
 }
 
 /**
+ * Trả về mức điểm rèn luyện tối đa (100%) áp dụng cho riêng bản ghi tham gia của sinh viên
+ * (ưu tiên customMaxPoints nếu Admin đã cấu hình riêng, ngược lại dùng điểm mặc định của sự kiện).
+ */
+export function getEffectiveEventPointsForParticipation(
+  p: ParticipationDoc | null | undefined,
+  eventPoints: number
+): number {
+  if (
+    p &&
+    typeof p.customMaxPoints === 'number' &&
+    Number.isFinite(p.customMaxPoints) &&
+    p.customMaxPoints >= 0
+  ) {
+    return cleanDecimalPoints(p.customMaxPoints);
+  }
+  return cleanDecimalPoints(eventPoints);
+}
+
+/**
  * Trả về thông tin kết quả tham gia & điểm rèn luyện (số thập phân chính xác) của 1 bản ghi ParticipationDoc
  */
 export function getParticipationResultSummary(
@@ -309,23 +328,38 @@ export function getParticipationResultSummary(
   attendanceLevel: AttendanceLevel;
   resultLabel: 'Tham gia đủ' | 'Tham gia một nửa' | 'Chưa tham gia';
   earnedPoints: number;
+  maxPoints: number;
+  hasCustomMaxPoints: boolean;
 } {
-  const basePts = cleanDecimalPoints(eventPoints);
+  const defaultPts = cleanDecimalPoints(eventPoints);
+  const maxPoints = getEffectiveEventPointsForParticipation(p, defaultPts);
+  const hasCustomMaxPoints = Boolean(
+    p &&
+      typeof p.customMaxPoints === 'number' &&
+      Number.isFinite(p.customMaxPoints) &&
+      p.customMaxPoints >= 0 &&
+      cleanDecimalPoints(p.customMaxPoints) !== defaultPts
+  );
+
   if (!p) {
     return {
       attendanceLevel: 'none',
       resultLabel: 'Chưa tham gia',
       earnedPoints: 0,
+      maxPoints,
+      hasCustomMaxPoints: false,
     };
   }
 
   if (p.attendanceLevel === 'full') {
     const pts =
-      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : basePts;
+      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : maxPoints;
     return {
       attendanceLevel: 'full',
       resultLabel: 'Tham gia đủ',
       earnedPoints: pts,
+      maxPoints,
+      hasCustomMaxPoints,
     };
   }
 
@@ -333,11 +367,13 @@ export function getParticipationResultSummary(
     const pts =
       typeof p.earnedPoints === 'number'
         ? cleanDecimalPoints(p.earnedPoints)
-        : cleanDecimalPoints(basePts / 2);
+        : cleanDecimalPoints(maxPoints / 2);
     return {
       attendanceLevel: 'half',
       resultLabel: 'Tham gia một nửa',
       earnedPoints: pts,
+      maxPoints,
+      hasCustomMaxPoints,
     };
   }
 
@@ -346,25 +382,31 @@ export function getParticipationResultSummary(
     return {
       attendanceLevel: 'full',
       resultLabel: 'Tham gia đủ',
-      earnedPoints: basePts,
+      earnedPoints: maxPoints,
+      maxPoints,
+      hasCustomMaxPoints,
     };
   }
   if (p.checkInStatus === 'approved' || p.checkOutStatus === 'approved') {
     return {
       attendanceLevel: 'half',
       resultLabel: 'Tham gia một nửa',
-      earnedPoints: cleanDecimalPoints(basePts / 2),
+      earnedPoints: cleanDecimalPoints(maxPoints / 2),
+      maxPoints,
+      hasCustomMaxPoints,
     };
   }
 
   // Tương thích ngược với các bản ghi cũ (Excel import hoặc manual cũ có status == 'approved')
   if (p.status === 'approved' && p.attendanceLevel !== 'none') {
     const pts =
-      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : basePts;
+      typeof p.earnedPoints === 'number' ? cleanDecimalPoints(p.earnedPoints) : maxPoints;
     return {
       attendanceLevel: 'full',
       resultLabel: 'Tham gia đủ',
       earnedPoints: pts,
+      maxPoints,
+      hasCustomMaxPoints,
     };
   }
 
@@ -372,6 +414,8 @@ export function getParticipationResultSummary(
     attendanceLevel: 'none',
     resultLabel: 'Chưa tham gia',
     earnedPoints: 0,
+    maxPoints,
+    hasCustomMaxPoints,
   };
 }
 
@@ -1451,7 +1495,9 @@ export function collectBrowserNotificationCandidates(params: {
             title: isRegistered
               ? `Sự kiện đã đăng ký: ${evt.title}`
               : `Mở đăng ký: ${evt.title}`,
-            body: `${formatDateVN(evt.eventDate, true)} · +${formatPoints(evt.points)} điểm`,
+            body: `${formatDateVN(evt.eventDate, true)} · +${formatPoints(
+              getEffectiveEventPointsForParticipation(myPart, evt.points)
+            )} điểm`,
             category: 'registration_open',
           });
         }

@@ -29,6 +29,7 @@ import {
   formatDateVN,
   formatPoints,
   formatUserFacingErrorMessage,
+  getEffectiveEventPointsForParticipation,
   getEffectiveEventStatus,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
@@ -524,6 +525,11 @@ export const StudentPortal: React.FC = () => {
                   const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
                   const statusMeta = EVENT_STATUS_LABELS[effectiveStatus];
                   const personalState = renderPersonalParticipationState(evt);
+                  const myPart = myParticipationByEventId[evt.id];
+                  const studentMaxPoints = getEffectiveEventPointsForParticipation(
+                    myPart,
+                    evt.points
+                  );
 
                   return (
                     <button
@@ -541,7 +547,7 @@ export const StudentPortal: React.FC = () => {
                           {evt.title}
                         </h2>
                         <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
-                          +{formatPoints(evt.points)} điểm
+                          +{formatPoints(studentMaxPoints)} điểm
                         </span>
                       </div>
 
@@ -1005,7 +1011,10 @@ export const StudentPortal: React.FC = () => {
                       {EVENT_STATUS_LABELS[activeEffectiveStatus].text}
                     </span>
                     <span className="tabular-nums text-sm font-bold text-[#15803D]">
-                      +{formatPoints(activeEvt.points)} điểm rèn luyện
+                      +{formatPoints(
+                        getEffectiveEventPointsForParticipation(myPart, activeEvt.points)
+                      )}{' '}
+                      điểm rèn luyện
                     </span>
                   </div>
                   <h2

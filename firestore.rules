@@ -109,7 +109,7 @@ service cloud.firestore {
           'note', 'source', 'status', 'registeredAt',
           'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
           'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
-          'attendanceLevel', 'earnedPoints',
+          'attendanceLevel', 'customMaxPoints', 'earnedPoints',
           'reviewedBy', 'reviewedAt'
         ])
         && isValidId(d.eventId)
@@ -132,6 +132,7 @@ service cloud.firestore {
         && (d.get('checkOutAt', null) == null || d.checkOutAt is timestamp)
         && d.get('checkOutStatus', null) in [null, 'none', 'pending_review', 'approved', 'rejected']
         && d.get('attendanceLevel', null) in [null, 'none', 'half', 'full']
+        && (d.get('customMaxPoints', null) == null || ((d.customMaxPoints is int || d.customMaxPoints is float) && d.customMaxPoints >= 0 && d.customMaxPoints <= 1000))
         && (d.get('earnedPoints', null) == null || ((d.earnedPoints is int || d.earnedPoints is float) && d.earnedPoints >= 0 && d.earnedPoints <= 1000))
         && (d.get('reviewedBy', null) == null || (d.reviewedBy is string && d.reviewedBy.size() <= 64))
         && (d.get('reviewedAt', null) == null || d.reviewedAt is timestamp);
@@ -141,6 +142,7 @@ service cloud.firestore {
       return isOwnCode(d.studentCode)
         && d.source == 'web_checkin'
         && d.status == 'registered'
+        && d.get('customMaxPoints', null) == null
         && d.get('earnedPoints', null) in [null, 0]
         && d.get('attendanceLevel', null) in [null, 'none']
         && d.get('checkInStatus', null) in [null, 'none']
@@ -341,7 +343,7 @@ service cloud.firestore {
               'status', 'registeredAt',
               'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
               'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus',
-              'attendanceLevel', 'earnedPoints',
+              'attendanceLevel', 'customMaxPoints', 'earnedPoints',
               'reviewedBy', 'reviewedAt'
             ])
           )

@@ -15,7 +15,9 @@ import {
   evaluateFlexibleWindow,
   evaluateCheckInWindow,
   evaluateCheckOutWindow,
+  getEffectiveEventPointsForParticipation,
   getEffectiveEventStatus,
+  getParticipationResultSummary,
   resolveManualGateCloseUpdate,
   computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
@@ -891,5 +893,107 @@ test('default password detection and in-web reminder notification add/deduplicat
   });
   assert.equal(cleared.items.length, 0);
 });
+
+test('per-student customMaxPoints overrides default event points across summary, totals, export, and notifications', () => {
+  const now = new Date('2026-12-10T08:00:00Z');
+  const evt: EventDoc = {
+    id: 'evt_custom',
+    title: 'Hội thảo An toàn thông tin',
+    semesterId: 'sem1',
+    eventDate: new Date('2026-12-12T08:00:00Z'),
+    points: 1,
+    description: '',
+    status: 'upcoming',
+    isRegistrationOpen: true,
+    isCheckInOpen: false,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: now,
+  };
+
+  const fullCustomPart: ParticipationDoc = {
+    id: 'evt_custom_CT100110',
+    eventId: 'evt_custom',
+    semesterId: 'sem1',
+    studentCode: 'CT100110',
+    fullName: 'Nguyễn Thành Chiến',
+    className: 'CT10A',
+    note: 'Giám sát',
+    source: 'manual',
+    status: 'approved',
+    checkInPhotoPath: null,
+    checkInAt: now,
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutAt: now,
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    customMaxPoints: 3.5,
+    earnedPoints: 3.5,
+    reviewedBy: 'CT110001',
+    reviewedAt: now,
+  };
+
+  const halfCustomPart: ParticipationDoc = {
+    ...fullCustomPart,
+    id: 'evt_custom_CT100111',
+    studentCode: 'CT100111',
+    attendanceLevel: 'half',
+    checkOutStatus: 'none',
+    customMaxPoints: 3,
+    earnedPoints: 1.5,
+  };
+
+  const unapprovedCustomPart: ParticipationDoc = {
+    ...fullCustomPart,
+    id: 'evt_custom_CT100112',
+    studentCode: 'CT100112',
+    status: 'registered',
+    checkInStatus: 'none',
+    checkOutStatus: 'none',
+    attendanceLevel: 'none',
+    customMaxPoints: 4,
+    earnedPoints: 0,
+  };
+
+  assert.equal(getEffectiveEventPointsForParticipation(fullCustomPart, evt.points), 3.5);
+  assert.equal(getEffectiveEventPointsForParticipation(null, evt.points), 1);
+
+  const fullSummary = getParticipationResultSummary(fullCustomPart, evt.points);
+  assert.equal(fullSummary.maxPoints, 3.5);
+  assert.equal(fullSummary.earnedPoints, 3.5);
+  assert.equal(fullSummary.hasCustomMaxPoints, true);
+
+  const halfSummary = getParticipationResultSummary(halfCustomPart, evt.points);
+  assert.equal(halfSummary.maxPoints, 3);
+  assert.equal(halfSummary.earnedPoints, 1.5);
+  assert.equal(halfSummary.hasCustomMaxPoints, true);
+
+  const unapprovedSummary = getParticipationResultSummary(unapprovedCustomPart, evt.points);
+  assert.equal(unapprovedSummary.maxPoints, 4);
+  assert.equal(unapprovedSummary.earnedPoints, 0);
+  assert.equal(unapprovedSummary.hasCustomMaxPoints, true);
+
+  assert.equal(
+    calculateApprovedPointsForSemester([fullCustomPart], { evt_custom: evt }, 'sem1'),
+    3.5
+  );
+
+  const exportRows = buildExportParticipationExcelRows(evt, [fullCustomPart, halfCustomPart]);
+  assert.equal(exportRows[0]['Điểm rèn luyện'], 3.5);
+  assert.equal(exportRows[1]['Điểm rèn luyện'], 1.5);
+
+  const notifs = collectBrowserNotificationCandidates({
+    events: [evt],
+    myParticipations: [unapprovedCustomPart],
+    currentSemesterId: 'sem1',
+    alreadyNotifiedKeys: new Set(),
+    now,
+  });
+  assert.ok(notifs.some((n) => n.body.includes('+4 điểm')));
+});
+
 
 

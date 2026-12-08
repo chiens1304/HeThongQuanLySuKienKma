@@ -18,7 +18,9 @@ import {
   calculateApprovedPointsForSemester,
   canAdminToggleRole,
   formatDateVN,
+  formatPoints,
   formatUserFacingErrorMessage,
+  getParticipationResultSummary,
   parseStudentAccountsSheetRows,
 } from '../../utils/logic';
 
@@ -634,36 +636,49 @@ export const AdminUsersRoles: React.FC = () => {
                   </div>
                 ) : (
                   <div className="border border-[#EFE6E0] rounded-xl divide-y divide-[#EFE6E0]">
-                    {inspectedParticipations.map(({ participation, event }) => (
-                      <div
-                        key={participation.id}
-                        className="p-3.5 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#1C1917] text-sm">
-                            {event.title}
-                          </div>
-                          <div className="text-[#78716C] mt-0.5 font-mono">
-                            {formatDateVN(event.eventDate)} · Nguồn: {participation.source} · Trạng thái:{' '}
-                            <span className="font-semibold text-[#1C1917]">
-                              {participation.status}
-                            </span>
-                          </div>
-                          {participation.note && (
-                            <div className="text-[#78716C] mt-1">
-                              Ghi chú: {participation.note}
+                    {inspectedParticipations.map(({ participation, event }) => {
+                      const summary = getParticipationResultSummary(participation, event.points);
+                      return (
+                        <div
+                          key={participation.id}
+                          className="p-3.5 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#1C1917] text-sm">
+                              {event.title}
                             </div>
-                          )}
+                            <div className="text-[#78716C] mt-0.5 font-mono">
+                              {formatDateVN(event.eventDate)} · Nguồn: {participation.source} · Trạng thái:{' '}
+                              <span className="font-semibold text-[#1C1917]">
+                                {participation.status}
+                              </span>
+                            </div>
+                            {participation.note && (
+                              <div className="text-[#78716C] mt-1">
+                                Ghi chú: {participation.note}
+                              </div>
+                            )}
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-sm shrink-0 text-right">
+                            {summary.earnedPoints > 0 ? (
+                              <div className="text-[#15803D]">
+                                +{formatPoints(summary.earnedPoints)} /{' '}
+                                {formatPoints(summary.maxPoints)} điểm
+                              </div>
+                            ) : (
+                              <div className="text-[#B45309]">
+                                {participation.status === 'rejected' ? 'Bị từ chối' : 'Chờ duyệt'}
+                                {summary.hasCustomMaxPoints && (
+                                  <div className="text-[11px] text-[#9A3412] mt-0.5">
+                                    Mức riêng: +{formatPoints(summary.maxPoints)} đ
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="font-mono tabular-nums font-bold text-sm shrink-0">
-                          {participation.status === 'approved' ? (
-                            <span className="text-[#15803D]">+{event.points} điểm</span>
-                          ) : (
-                            <span className="text-[#B45309]">Chờ duyệt</span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
