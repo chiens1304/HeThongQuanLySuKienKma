@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Award,
@@ -40,8 +40,13 @@ import {
   syncStudentWebNotifications,
   toDateObject,
 } from '../../utils/logic';
+import {
+  enqueueFloatingBanners,
+  removeFloatingBannerByKey,
+} from '../../utils/notificationBannerStack';
 import { useServerClock } from '../../utils/serverClock';
 import { CameraCaptureModal, CapturedWatermarkPhoto } from './CameraCaptureModal';
+import { StudentNotificationBanners } from './StudentNotificationBanners';
 
 type StudentTab = 'events' | 'points' | 'notifications' | 'profile';
 type EventFilterStatus = 'all' | 'upcoming' | 'ended';
@@ -106,11 +111,13 @@ export const StudentPortal: React.FC = () => {
   const [webNotifications, setWebNotifications] = useState<StudentWebNotificationItem[]>(() =>
     loadStudentWebNotifications(studentCode)
   );
-  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [floatingBanners, setFloatingBanners] = useState<StudentWebNotificationItem[]>([]);
+  const shownBannerKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    shownBannerKeysRef.current = new Set();
+    setFloatingBanners([]);
     setWebNotifications(loadStudentWebNotifications(studentCode));
-    setBannerDismissed(false);
   }, [studentCode]);
 
   const eventsById = useMemo(() => {
@@ -147,8 +154,7 @@ export const StudentPortal: React.FC = () => {
         existingItems: prev,
         now: serverNow,
       });
-      if (synced.hasNewItems) {
-        setBannerDismissed(false);
+      if (synced.hasNewItems || synced.items !== prev) {
         return synced.items;
       }
       return prev;
@@ -162,16 +168,38 @@ export const StudentPortal: React.FC = () => {
   );
   const hasUnreadNotifications = unreadNotifications.length > 0;
 
+  useEffect(() => {
+    if (!studentCode) return;
+
+    const unreadKeySet = new Set(unreadNotifications.map((item) => item.key));
+    const unseenUnread = unreadNotifications.filter(
+      (item) => !shownBannerKeysRef.current.has(item.key)
+    );
+
+    if (unseenUnread.length > 0) {
+      unseenUnread.forEach((item) => shownBannerKeysRef.current.add(item.key));
+    }
+
+    setFloatingBanners((prev) => {
+      const stillUnread = prev.filter((item) => unreadKeySet.has(item.key));
+      return enqueueFloatingBanners(stillUnread, unseenUnread);
+    });
+  }, [studentCode, unreadNotifications]);
+
+  const handleDismissFloatingBanner = useCallback((targetKey: string) => {
+    setFloatingBanners((prev) => removeFloatingBannerByKey(prev, targetKey));
+  }, []);
+
   const handleMarkAllNotificationsRead = () => {
     if (!studentCode) return;
     setWebNotifications((prev) => markAllStudentWebNotificationsRead(studentCode, prev));
-    setBannerDismissed(true);
+    setFloatingBanners([]);
   };
 
   useEffect(() => {
     if (activeTab === 'notifications' && hasUnreadNotifications && studentCode) {
       setWebNotifications((prev) => markAllStudentWebNotificationsRead(studentCode, prev));
-      setBannerDismissed(true);
+      setFloatingBanners([]);
     }
   }, [activeTab, hasUnreadNotifications, studentCode]);
 
@@ -405,55 +433,12 @@ export const StudentPortal: React.FC = () => {
         </div>
       </header>
 
-      {/* Banner thông báo nổi ở giữa phía trên màn hình (chỉ hiện khi có thông báo chưa đọc) */}
-      {hasUnreadNotifications && !bannerDismissed && activeTab !== 'notifications' && (
-        <div
-          role="region"
-          aria-label="Thông báo chưa đọc"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-lg bg-[#FFFFFF] border border-[#FECACA] shadow-lg rounded-2xl overflow-hidden"
-        >
-          <div className="px-4 py-2.5 bg-[#FEF2F2] border-b border-[#FECACA] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Bell className="w-4 h-4 text-[#DC2626] shrink-0" />
-              <span className="text-xs font-bold text-[#9A3412] truncate">
-                Thông báo mới
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleMarkAllNotificationsRead}
-                className="h-7 px-2.5 text-[11px] font-semibold bg-[#FFFFFF] hover:bg-[#FFF7ED] text-[#DC2626] border border-[#FECACA] rounded-lg transition-colors cursor-pointer"
-              >
-                Đã đọc
-              </button>
-              <button
-                type="button"
-                onClick={() => setBannerDismissed(true)}
-                aria-label="Đóng banner thông báo"
-                className="w-7 h-7 rounded-lg hover:bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <ul className="max-h-52 overflow-y-auto divide-y divide-[#EFE6E0]">
-            {unreadNotifications.map((item) => (
-              <li key={item.key} className="px-4 py-2.5 bg-[#FFFFFF]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="text-xs font-bold text-[#1C1917] leading-snug">
-                    {item.title}
-                  </div>
-                  <span className="font-mono text-[10px] text-[#78716C] shrink-0 tabular-nums">
-                    {formatDateVN(item.createdAt, true)}
-                  </span>
-                </div>
-                <p className="text-xs text-[#78716C] mt-0.5 leading-snug">{item.body}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {/* Banner thông báo nổi tự ẩn sau 5 giây (tạm dừng khi di chuột/chạm giữ, không đánh dấu đã đọc) */}
+      {activeTab !== 'notifications' && (
+        <StudentNotificationBanners
+          banners={floatingBanners}
+          onDismissBanner={handleDismissFloatingBanner}
+        />
       )}
 
       {/* Main Content Container */}

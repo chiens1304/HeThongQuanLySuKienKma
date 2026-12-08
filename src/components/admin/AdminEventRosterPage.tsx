@@ -33,7 +33,6 @@ import {
   ParticipationDoc,
 } from '../../types/models';
 import {
-  buildExportParticipationExcelRows,
   cleanDecimalPoints,
   computeDefaultRegistrationEndAt,
   evaluateCheckInWindow,
@@ -52,6 +51,11 @@ import {
   toDateObject,
   toDatetimeLocalInputString,
 } from '../../utils/logic';
+import {
+  exportEventAttendanceExcel,
+  exportEventRegistrationExcel,
+  hasPendingParticipation,
+} from '../../utils/exportEventExcel';
 import { useServerClock } from '../../utils/serverClock';
 
 interface Props {
@@ -213,6 +217,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   const [excelSaving, setExcelSaving] = useState<boolean>(false);
   const [excelError, setExcelError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // --- STATE XUẤT EXCEL ---
+  const [showExportPendingConfirm, setShowExportPendingConfirm] = useState<boolean>(false);
+  const [exportingType, setExportingType] = useState<'registrations' | 'attendance' | null>(null);
 
   // Danh sách bản ghi của sự kiện hiện tại
   const eventParticipations = useMemo(() => {
@@ -603,30 +611,45 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
-  // Xuất Excel danh sách tham gia (.xlsx) với 9 cột chuẩn (PHẦN 4.3)
-  const handleExportExcel = () => {
+  // Xuất Excel Loại 1: Danh sách đăng ký (5 cột chuẩn)
+  const handleExportRegistrationsExcel = async () => {
+    setBannerMsg(null);
     setErrorMsg(null);
-    const rows = buildExportParticipationExcelRows(currentEvent, eventParticipations);
-    const worksheet = XLSX.utils.json_to_sheet(rows, {
-      header: [
-        'STT',
-        'Mã sinh viên',
-        'Họ và tên',
-        'Lớp',
-        'Thời gian đăng ký',
-        'Thời gian Check-in',
-        'Thời gian Check-out',
-        'Kết quả tham gia',
-        'Điểm rèn luyện',
-      ],
-    });
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'DanhSachThamGia');
-    const safeCode = currentEvent.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-    XLSX.writeFile(workbook, `Danh_Sach_Tham_Gia_${safeCode}.xlsx`);
-    setBannerMsg(
-      `Đã xuất file Excel danh sách tham gia (${rows.length} sinh viên, giữ nguyên số điểm thập phân).`
-    );
+    setExportingType('registrations');
+    try {
+      const result = await exportEventRegistrationExcel(currentEvent, eventParticipations);
+      setBannerMsg(`Đã xuất Excel danh sách đăng ký (${result.rowCount} sinh viên).`);
+    } catch (err: unknown) {
+      setErrorMsg(formatUserFacingErrorMessage(err));
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  // Thực thi xuất Excel Loại 2: Danh sách tham gia đầy đủ trạng thái (6 cột chuẩn)
+  const executeExportAttendanceExcel = async () => {
+    setShowExportPendingConfirm(false);
+    setBannerMsg(null);
+    setErrorMsg(null);
+    setExportingType('attendance');
+    try {
+      const result = await exportEventAttendanceExcel(currentEvent, eventParticipations);
+      setBannerMsg(`Đã xuất Excel danh sách tham gia (${result.rowCount} sinh viên).`);
+    } catch (err: unknown) {
+      setErrorMsg(formatUserFacingErrorMessage(err));
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleExportExcel = () => {
+    setBannerMsg(null);
+    setErrorMsg(null);
+    if (hasPendingParticipation(eventParticipations)) {
+      setShowExportPendingConfirm(true);
+      return;
+    }
+    void executeExportAttendanceExcel();
   };
 
   const parsedManualMaxPoints = (() => {
@@ -895,11 +918,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
 
           <button
             type="button"
+            disabled={exportingType !== null}
             onClick={handleExportExcel}
-            className="h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            <span>Xuất Excel danh sách tham gia</span>
+            <span>
+              {exportingType === 'attendance' ? 'Đang xuất...' : 'Xuất Excel danh sách tham gia'}
+            </span>
           </button>
         </div>
       </div>
@@ -1083,15 +1109,26 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 </h3>
               </div>
 
-              <div className="relative w-full sm:w-72">
-                <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={regSearch}
-                  onChange={(e) => setRegSearch(e.target.value)}
-                  placeholder="Tìm nhanh theo MSSV, Họ tên, Lớp..."
-                  className="w-full h-9 pl-9 pr-3 text-xs bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
-                />
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={regSearch}
+                    onChange={(e) => setRegSearch(e.target.value)}
+                    placeholder="Tìm nhanh theo MSSV, Họ tên, Lớp..."
+                    className="w-full h-9 pl-9 pr-3 text-xs bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={exportingType !== null}
+                  onClick={handleExportRegistrationsExcel}
+                  className="h-9 px-3.5 bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingType === 'registrations' ? 'Đang xuất...' : 'Xuất Excel'}</span>
+                </button>
               </div>
             </div>
 
@@ -2204,6 +2241,49 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 {excelSaving
                   ? 'Đang lưu...'
                   : `Xác nhận lưu (${validAttendedExcelRows.length} SV có mặt)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL XÁC NHẬN XUẤT EXCEL KHI CÒN SINH VIÊN CHỜ DUYỆT
+      ===================================================================== */}
+      {showExportPendingConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="export-pending-confirm-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xl rounded-2xl w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5 text-[#B45309]" />
+              </div>
+              <p
+                id="export-pending-confirm-title"
+                className="text-sm font-bold text-[#1C1917] leading-snug pt-1"
+              >
+                Vẫn còn sinh viên chờ duyệt! Tiếp tục xuất Excel?
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowExportPendingConfirm(false)}
+                className="h-9 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer transition-colors"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeExportAttendanceExcel()}
+                className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer transition-colors"
+              >
+                Tiếp tục
               </button>
             </div>
           </div>
