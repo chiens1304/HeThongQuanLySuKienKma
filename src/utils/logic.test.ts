@@ -36,8 +36,11 @@ import {
   isStudentOwnedPublicId,
   isValidActvnCloudinaryPublicId,
 } from '../../api/delete-photo';
+import crypto from 'node:crypto';
 import {
   FIRESTORE_DATABASE_ID,
+  buildStudentFirestoreCommitBody,
+  createServiceAccountJwt,
   extractBearerToken,
   normalizeAndValidateImportStudent,
   parseServiceAccountJson,
@@ -727,6 +730,91 @@ test('api/admin/import-accounts helpers parse service account, validate database
     className: 'CT0A',
   });
   assert.equal(missingName.ok, false);
+
+  // Verify outer-quoted service account JSON parsing (common Vercel env paste pattern)
+  const quotedRaw = `'${JSON.stringify({
+    project_id: 'quoted-proj',
+    client_email: 'svc@quoted-proj.iam.gserviceaccount.com',
+    private_key: '-----BEGIN PRIVATE KEY-----\\r\\nXYZ\\r\\n-----END PRIVATE KEY-----',
+  })}'`;
+  const quotedSa = parseServiceAccountJson(quotedRaw);
+  assert.equal(quotedSa.projectId, 'quoted-proj');
+  assert.ok(quotedSa.privateKey.includes('\nXYZ\n'));
+
+  // Verify RS256 JWT generation & cryptographic signature verification
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  const fixedNowMs = 1_760_000_000_000;
+  const jwt = createServiceAccountJwt(
+    {
+      projectId: 'demo-proj',
+      clientEmail: 'admin@demo-proj.iam.gserviceaccount.com',
+      privateKey,
+    },
+    fixedNowMs
+  );
+  const parts = jwt.split('.');
+  assert.equal(parts.length, 3);
+  const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
+    alg: string;
+    typ: string;
+  };
+  const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+    iss: string;
+    aud: string;
+    scope: string;
+    iat: number;
+    exp: number;
+  };
+  assert.equal(header.alg, 'RS256');
+  assert.equal(header.typ, 'JWT');
+  assert.equal(claims.iss, 'admin@demo-proj.iam.gserviceaccount.com');
+  assert.equal(claims.aud, 'https://oauth2.googleapis.com/token');
+  assert.ok(claims.scope.includes('identitytoolkit'));
+  assert.equal(claims.iat, Math.floor(fixedNowMs / 1000));
+  assert.equal(claims.exp, claims.iat + 3600);
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+  assert.equal(verifier.verify(publicKey, Buffer.from(parts[2], 'base64url')), true);
+
+  // Verify Firestore REST documents:commit payload matches exact 7-field user schema
+  const commitBody = buildStudentFirestoreCommitBody({
+    projectId: 'demo-proj',
+    databaseId: FIRESTORE_DATABASE_ID,
+    studentCodeUpper: 'CT100110',
+    uid: 'uid_abc123',
+    email: 'ct100110@actvn.edu.vn',
+    fullName: 'Nguyễn Văn A',
+    className: 'CT0A',
+  }) as {
+    writes: Array<{
+      update: { name: string; fields: Record<string, unknown> };
+      updateTransforms: Array<{ fieldPath: string; setToServerValue: string }>;
+    }>;
+  };
+  assert.equal(commitBody.writes.length, 1);
+  assert.equal(
+    commitBody.writes[0].update.name,
+    `projects/demo-proj/databases/${FIRESTORE_DATABASE_ID}/documents/users/CT100110`
+  );
+  assert.deepEqual(Object.keys(commitBody.writes[0].update.fields).sort(), [
+    'className',
+    'email',
+    'fullName',
+    'promotedBy',
+    'role',
+    'uid',
+  ]);
+  assert.deepEqual(commitBody.writes[0].update.fields.role, { stringValue: 'student' });
+  assert.deepEqual(commitBody.writes[0].update.fields.promotedBy, { nullValue: null });
+  assert.deepEqual(commitBody.writes[0].updateTransforms, [
+    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+  ]);
 });
 
 test('parseStudentAccountsSheetRows reads only studentCode, fullName, className and chunkList splits batches cleanly', () => {
