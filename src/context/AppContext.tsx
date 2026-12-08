@@ -41,6 +41,7 @@ import {
 } from '../types/models';
 import {
   canAdminToggleRole,
+  chunkList,
   cleanDecimalPoints,
   clearPendingRegistrationProfile,
   computeAttendanceAndPoints,
@@ -49,10 +50,15 @@ import {
   evaluateCheckInWindow,
   evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
+  isUsingDefaultPassword,
   loadPendingRegistrationProfile,
+  loadStudentWebNotifications,
   normalizeStudentCode,
+  removeDefaultPasswordReminderNotification,
   resolveManualGateCloseUpdate,
+  saveDefaultPasswordFlag,
   savePendingRegistrationProfile,
+  StudentAccountImportRow,
   translateFirebaseAuthError,
   validateAndExtractActvnEmail,
 } from '../utils/logic';
@@ -175,6 +181,16 @@ interface AppContextValue {
     eventId: string,
     validAttendedRows: ExcelParsedRow[]
   ) => Promise<{ savedCount: number; newUsersCount: number }>;
+  importStudentAccountsFromExcel: (
+    students: StudentAccountImportRow[],
+    onProgress?: (processed: number, total: number) => void
+  ) => Promise<{
+    created: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    errors: Array<{ studentCode: string; reason: string }>;
+  }>;
   upsertManualParticipation: (params: {
     eventId: string;
     studentCode: string;
@@ -666,24 +682,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!check.isValid || !check.studentCode || !check.normalizedEmail) {
       setCurrentUser(null);
       setOnboardingPending(null);
-      setUnverifiedGateUser({
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || '',
-        emailVerified: firebaseUser.emailVerified,
-        isInvalidDomain: true,
-      });
+      setUnverifiedGateUser(null);
+      setAuthError('Vui lòng sử dụng email do Học viện cấp (@actvn.edu.vn)');
+      await signOut(auth).catch(() => {});
       return;
     }
 
     if (!firebaseUser.emailVerified) {
       setCurrentUser(null);
       setOnboardingPending(null);
-      setUnverifiedGateUser({
-        uid: firebaseUser.uid,
-        email: check.normalizedEmail,
-        emailVerified: false,
-        isInvalidDomain: false,
-      });
+      setUnverifiedGateUser(null);
+      setAuthError('Tài khoản chưa được kích hoạt.');
+      await signOut(auth).catch(() => {});
       return;
     }
 
@@ -951,7 +961,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithEmailPassword = async (email: string, password: string) => {
     setAuthError(null);
     const check = validateAndExtractActvnEmail(email);
-    if (!check.isValid || !check.normalizedEmail) {
+    if (!check.isValid || !check.normalizedEmail || !check.studentCode) {
       const msg =
         check.errorMessage || 'Vui lòng sử dụng email do Học viện cấp (@actvn.edu.vn)';
       setAuthError(msg);
@@ -960,6 +970,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await signInWithEmailAndPassword(auth, check.normalizedEmail, password);
+      const usingDefaultPw = isUsingDefaultPassword(check.normalizedEmail, password);
+      saveDefaultPasswordFlag(check.studentCode, usingDefaultPw);
+      if (!usingDefaultPw) {
+        const existingNotifs = loadStudentWebNotifications(check.studentCode);
+        removeDefaultPasswordReminderNotification(check.studentCode, existingNotifs);
+      }
     } catch (error: unknown) {
       const vnMsg = translateFirebaseAuthError(error);
       setAuthError(vnMsg);
@@ -1092,6 +1108,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentPassword.trim()) {
         throw new Error('Vui lòng nhập mật khẩu hiện tại.');
       }
+      if (currentUser?.studentCode) {
+        saveDefaultPasswordFlag(currentUser.studentCode, false);
+        const existingNotifs = loadStudentWebNotifications(currentUser.studentCode);
+        removeDefaultPasswordReminderNotification(currentUser.studentCode, existingNotifs);
+      }
       return;
     }
 
@@ -1104,6 +1125,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const credential = EmailAuthProvider.credential(fbUser.email, currentPassword);
       await reauthenticateWithCredential(fbUser, credential);
       await updatePassword(fbUser, newPassword);
+
+      const targetCode =
+        currentUser?.studentCode || validateAndExtractActvnEmail(fbUser.email).studentCode || '';
+      if (targetCode) {
+        saveDefaultPasswordFlag(targetCode, false);
+        const existingNotifs = loadStudentWebNotifications(targetCode);
+        removeDefaultPasswordReminderNotification(targetCode, existingNotifs);
+      }
     } catch (error: unknown) {
       throw new Error(translateFirebaseAuthError(error));
     }
@@ -2660,6 +2689,114 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  /**
+   * Nạp danh sách tài khoản sinh viên từ Excel theo từng lô nhỏ (25 SV/lô) qua Vercel API /api/admin/import-accounts
+   */
+  const importStudentAccountsFromExcel = async (
+    students: StudentAccountImportRow[],
+    onProgress?: (processed: number, total: number) => void
+  ): Promise<{
+    created: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    errors: Array<{ studentCode: string; reason: string }>;
+  }> => {
+    const total = students.length;
+    if (total === 0) {
+      return { created: 0, updated: 0, skipped: 0, failed: 0, errors: [] };
+    }
+
+    const batches = chunkList(students, 25);
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    let failed = 0;
+    const errors: Array<{ studentCode: string; reason: string }> = [];
+    let processed = 0;
+
+    if (isDemoMode) {
+      const existingByCode = new Map<string, UserDoc>();
+      users.forEach((u) => existingByCode.set(u.studentCode, u));
+
+      for (const batch of batches) {
+        const now = new Date();
+        for (const item of batch) {
+          const existing = existingByCode.get(item.studentCode);
+          if (existing?.role === 'admin') {
+            skipped++;
+            continue;
+          }
+          const email = `${item.studentCode.toLowerCase()}@actvn.edu.vn`;
+          const nextDoc: UserDoc = {
+            studentCode: item.studentCode,
+            uid: existing?.uid || `demo_uid_${item.studentCode}`,
+            email,
+            fullName: item.fullName,
+            className: item.className,
+            role: 'student',
+            promotedBy: null,
+            updatedAt: now,
+          };
+          if (existing) {
+            updated++;
+          } else {
+            created++;
+          }
+          existingByCode.set(item.studentCode, nextDoc);
+        }
+        processed += batch.length;
+        onProgress?.(processed, total);
+      }
+
+      setUsers(Array.from(existingByCode.values()));
+      return { created, updated, skipped, failed, errors };
+    }
+
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      throw new Error('Phiên đăng nhập không hợp lệ.');
+    }
+
+    for (const batch of batches) {
+      const idToken = await fbUser.getIdToken();
+      const response = await fetch('/api/admin/import-accounts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ students: batch }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        created?: number;
+        updated?: number;
+        skipped?: number;
+        failed?: number;
+        errors?: Array<{ studentCode: string; reason: string }>;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(payload.error || 'LỖI !');
+      }
+
+      created += Number(payload.created || 0);
+      updated += Number(payload.updated || 0);
+      skipped += Number(payload.skipped || 0);
+      failed += Number(payload.failed || 0);
+      if (Array.isArray(payload.errors)) {
+        errors.push(...payload.errors);
+      }
+
+      processed += batch.length;
+      onProgress?.(processed, total);
+    }
+
+    return { created, updated, skipped, failed, errors };
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -2696,6 +2833,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteEvent,
         finalizeEvent,
         importExcelParticipations,
+        importStudentAccountsFromExcel,
         upsertManualParticipation,
         removeParticipation,
         registerForEvent,

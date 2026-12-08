@@ -95,7 +95,7 @@ export function translateFirebaseAuthError(error: unknown): string {
     return 'Email hoặc mật khẩu không chính xác. Vui lòng kiểm tra lại.';
   }
   if (combined.includes('auth/user-not-found')) {
-    return 'Tài khoản email này chưa được đăng ký trên hệ thống. Vui lòng chuyển sang mục Đăng ký tài khoản mới.';
+    return 'Tài khoản chưa được cấp trên hệ thống.';
   }
   if (combined.includes('auth/email-already-in-use')) {
     return 'Email này đã được đăng ký trước đó. Nếu bạn chưa từng tạo tài khoản, hãy bấm "Quên mật khẩu?" để lấy lại tài khoản qua hộp thư trường.';
@@ -1137,12 +1137,199 @@ export interface StudentWebNotificationItem {
   eventId: string;
   title: string;
   body: string;
-  category: 'registration_open' | 'checkin_open' | 'checkout_open' | 'milestone_review';
+  category:
+    | 'registration_open'
+    | 'checkin_open'
+    | 'checkout_open'
+    | 'milestone_review'
+    | 'default_password';
   createdAt: number;
   isRead: boolean;
 }
 
+export const DEFAULT_PASSWORD_REMINDER_KEY = 'default_password_reminder';
 const WEB_NOTIFICATIONS_STORAGE_PREFIX = 'actvn_web_notifications_v1_';
+const DEFAULT_PASSWORD_FLAG_PREFIX = 'actvn_default_pw_flag_v1_';
+
+export function isUsingDefaultPassword(email: string, password: string): boolean {
+  if (!email || !password) return false;
+  const localPart = email.trim().toLowerCase().split('@')[0] || '';
+  return Boolean(localPart) && password === localPart;
+}
+
+export function getDefaultPasswordFlagStorageKey(studentCode: string): string {
+  return `${DEFAULT_PASSWORD_FLAG_PREFIX}${normalizeStudentCode(studentCode)}`;
+}
+
+export function loadDefaultPasswordFlag(studentCode: string): boolean {
+  if (typeof window === 'undefined' || !studentCode) return false;
+  try {
+    return window.localStorage.getItem(getDefaultPasswordFlagStorageKey(studentCode)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveDefaultPasswordFlag(studentCode: string, isDefault: boolean): void {
+  if (typeof window === 'undefined' || !studentCode) return;
+  try {
+    const key = getDefaultPasswordFlagStorageKey(studentCode);
+    if (isDefault) {
+      window.localStorage.setItem(key, '1');
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function removeDefaultPasswordReminderNotification(
+  studentCode: string,
+  items: StudentWebNotificationItem[]
+): StudentWebNotificationItem[] {
+  const filtered = items.filter((item) => item.key !== DEFAULT_PASSWORD_REMINDER_KEY);
+  saveStudentWebNotifications(studentCode, filtered);
+  return filtered;
+}
+
+export interface StudentAccountImportRow {
+  studentCode: string;
+  fullName: string;
+  className: string;
+}
+
+export interface StudentAccountExcelParseResult {
+  students: StudentAccountImportRow[];
+  invalidCount: number;
+  duplicateCount: number;
+  fatalError: string | null;
+}
+
+/**
+ * Tách mảng thành các lô nhỏ để gửi tuần tự lên API tránh timeout
+ */
+export function chunkList<T>(items: T[], chunkSize: number = 25): T[][] {
+  const size = Math.max(1, Math.floor(chunkSize));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Đọc danh sách tài khoản sinh viên từ Excel theo cấu trúc bảng hiện có,
+ * chỉ trích xuất đúng 3 cột: Mã sinh viên, Họ và tên, Lớp.
+ */
+export function parseStudentAccountsSheetRows(
+  sheetRows: unknown[][]
+): StudentAccountExcelParseResult {
+  if (!Array.isArray(sheetRows) || sheetRows.length === 0) {
+    return {
+      students: [],
+      invalidCount: 0,
+      duplicateCount: 0,
+      fatalError: 'File Excel trống.',
+    };
+  }
+
+  let headerRowIdx = -1;
+  for (let r = 0; r < sheetRows.length; r++) {
+    const row = sheetRows[r];
+    if (!Array.isArray(row)) continue;
+    const normalizedCells = row.map(normalizeHeaderCell);
+    const hasStudentCodeCol = normalizedCells.some(
+      (c) =>
+        c === 'mã sinh viên' ||
+        c.includes('mã sinh viên') ||
+        c === 'masv' ||
+        c === 'mã sv' ||
+        c === 'mssv'
+    );
+    if (hasStudentCodeCol) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+
+  if (headerRowIdx === -1) {
+    return {
+      students: [],
+      invalidCount: 0,
+      duplicateCount: 0,
+      fatalError: 'Không tìm thấy cột "Mã sinh viên".',
+    };
+  }
+
+  const headerCells = (sheetRows[headerRowIdx] || []).map(normalizeHeaderCell);
+  const colCode = headerCells.findIndex(
+    (c) =>
+      c === 'mã sinh viên' ||
+      c.includes('mã sinh viên') ||
+      c === 'masv' ||
+      c === 'mã sv' ||
+      c === 'mssv'
+  );
+  const colName = headerCells.findIndex(
+    (c) =>
+      c === 'họ và tên' ||
+      c.includes('họ và tên') ||
+      c === 'họ tên' ||
+      c.includes('họ tên')
+  );
+  const colClass = headerCells.findIndex((c) => c === 'lớp' || c.includes('lớp'));
+
+  if (colCode === -1 || colName === -1 || colClass === -1) {
+    return {
+      students: [],
+      invalidCount: 0,
+      duplicateCount: 0,
+      fatalError: 'Thiếu cột Mã sinh viên, Họ và tên hoặc Lớp.',
+    };
+  }
+
+  const students: StudentAccountImportRow[] = [];
+  const seenCodes = new Set<string>();
+  let invalidCount = 0;
+  let duplicateCount = 0;
+
+  for (let r = headerRowIdx + 1; r < sheetRows.length; r++) {
+    const row = sheetRows[r];
+    if (!Array.isArray(row)) continue;
+
+    const rawCode = String(row[colCode] ?? '').trim();
+    const rawName = String(row[colName] ?? '').trim().replace(/\s+/g, ' ');
+    const rawClass = String(row[colClass] ?? '').trim().toUpperCase();
+
+    if (!rawCode && !rawName && !rawClass) continue;
+
+    const studentCode = normalizeStudentCode(rawCode);
+    if (!studentCode || !STUDENT_CODE_REGEX.test(studentCode) || studentCode.length < 6 || !rawName || !rawClass) {
+      invalidCount++;
+      continue;
+    }
+
+    if (seenCodes.has(studentCode)) {
+      duplicateCount++;
+      continue;
+    }
+
+    seenCodes.add(studentCode);
+    students.push({
+      studentCode,
+      fullName: rawName.slice(0, 120),
+      className: rawClass.slice(0, 50),
+    });
+  }
+
+  return {
+    students,
+    invalidCount,
+    duplicateCount,
+    fatalError: null,
+  };
+}
 
 export function loadStudentWebNotifications(studentCode: string): StudentWebNotificationItem[] {
   if (typeof window === 'undefined' || !studentCode) return [];
@@ -1369,6 +1556,7 @@ export function syncStudentWebNotifications(params: {
   myParticipations: ParticipationDoc[];
   currentSemesterId: string;
   existingItems?: StudentWebNotificationItem[];
+  isDefaultPassword?: boolean;
   now?: Date;
 }): {
   items: StudentWebNotificationItem[];
@@ -1376,7 +1564,25 @@ export function syncStudentWebNotifications(params: {
 } {
   const { studentCode, events, myParticipations, currentSemesterId } = params;
   const now = params.now || getServerNow();
-  const baseItems = params.existingItems ?? loadStudentWebNotifications(studentCode);
+  const isDefaultPw =
+    typeof params.isDefaultPassword === 'boolean'
+      ? params.isDefaultPassword
+      : loadDefaultPasswordFlag(studentCode);
+
+  let baseItems = params.existingItems ?? loadStudentWebNotifications(studentCode);
+  let mutated = false;
+
+  // Nếu đã đổi mật khẩu (cờ tắt), gỡ bỏ thông báo nhắc mật khẩu mặc định
+  if (!isDefaultPw) {
+    const withoutReminder = baseItems.filter(
+      (item) => item.key !== DEFAULT_PASSWORD_REMINDER_KEY
+    );
+    if (withoutReminder.length !== baseItems.length) {
+      baseItems = withoutReminder;
+      mutated = true;
+    }
+  }
+
   const existingKeys = new Set(baseItems.map((i) => i.key));
 
   const newCandidates = collectBrowserNotificationCandidates({
@@ -1387,20 +1593,39 @@ export function syncStudentWebNotifications(params: {
     now,
   });
 
-  if (newCandidates.length === 0) {
-    return { items: baseItems, hasNewItems: false };
+  const nowMs = now.getTime();
+  const prepended: StudentWebNotificationItem[] = [];
+
+  if (isDefaultPw && !existingKeys.has(DEFAULT_PASSWORD_REMINDER_KEY)) {
+    prepended.push({
+      key: DEFAULT_PASSWORD_REMINDER_KEY,
+      eventId: '',
+      title: 'Đổi mật khẩu mặc định',
+      body: 'Bạn đang dùng mật khẩu mặc định. Hãy đổi mật khẩu tại mục Cá nhân.',
+      category: 'default_password',
+      createdAt: nowMs + newCandidates.length + 1,
+      isRead: false,
+    });
   }
 
-  const nowMs = now.getTime();
-  const prepended: StudentWebNotificationItem[] = newCandidates.map((c, idx) => ({
-    key: c.key,
-    eventId: c.eventId,
-    title: c.title,
-    body: c.body,
-    category: c.category,
-    createdAt: nowMs + (newCandidates.length - idx),
-    isRead: false,
-  }));
+  newCandidates.forEach((c, idx) => {
+    prepended.push({
+      key: c.key,
+      eventId: c.eventId,
+      title: c.title,
+      body: c.body,
+      category: c.category,
+      createdAt: nowMs + (newCandidates.length - idx),
+      isRead: false,
+    });
+  });
+
+  if (prepended.length === 0) {
+    if (mutated) {
+      saveStudentWebNotifications(studentCode, baseItems);
+    }
+    return { items: baseItems, hasNewItems: false };
+  }
 
   const merged = [...prepended, ...baseItems].slice(0, 200);
   saveStudentWebNotifications(studentCode, merged);

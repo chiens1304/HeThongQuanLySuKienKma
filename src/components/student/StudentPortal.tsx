@@ -34,6 +34,7 @@ import {
   getParticipationResultSummary,
   loadStudentWebNotifications,
   markAllStudentWebNotificationsRead,
+  removeDefaultPasswordReminderNotification,
   StudentWebNotificationItem,
   syncStudentWebNotifications,
   toDateObject,
@@ -351,6 +352,11 @@ export const StudentPortal: React.FC = () => {
     setPwChanging(true);
     try {
       await changePasswordOnWeb(currentPassword, newPassword);
+      if (studentCode) {
+        setWebNotifications((prev) =>
+          removeDefaultPasswordReminderNotification(studentCode, prev)
+        );
+      }
       setPwSuccess('Đổi mật khẩu thành công!');
       setCurrentPassword('');
       setNewPassword('');

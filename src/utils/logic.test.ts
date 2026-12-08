@@ -19,6 +19,10 @@ import {
   resolveManualGateCloseUpdate,
   computeDefaultRegistrationEndAt,
   parseAttendanceSheetRows,
+  parseStudentAccountsSheetRows,
+  chunkList,
+  isUsingDefaultPassword,
+  DEFAULT_PASSWORD_REMINDER_KEY,
   getOptimizedCloudinaryThumbnailUrl,
   collectBrowserNotificationCandidates,
   syncStudentWebNotifications,
@@ -32,6 +36,12 @@ import {
   isStudentOwnedPublicId,
   isValidActvnCloudinaryPublicId,
 } from '../../api/delete-photo';
+import {
+  FIRESTORE_DATABASE_ID,
+  extractBearerToken,
+  normalizeAndValidateImportStudent,
+  parseServiceAccountJson,
+} from '../../api/admin/import-accounts';
 import { EventDoc, ParticipationDoc } from '../types/models';
 
 test('validateAndExtractActvnEmail enforces @actvn.edu.vn with exact Vietnamese message and uppercases studentCode', () => {
@@ -666,4 +676,132 @@ test('syncStudentWebNotifications deduplicates keys and marks unread/read states
   const markedAll = markAllStudentWebNotificationsRead('CT110159', firstSync.items);
   assert.equal(markedAll.every((i) => i.isRead), true);
 });
+
+test('api/admin/import-accounts helpers parse service account, validate database ID, and normalize student payloads', () => {
+  assert.equal(
+    FIRESTORE_DATABASE_ID,
+    'ai-studio-actvnqunlskinimr-4a0743d9-29fa-4f1f-a015-7b79c3c85831'
+  );
+
+  const sa = parseServiceAccountJson(
+    JSON.stringify({
+      project_id: 'demo-proj',
+      client_email: 'admin@demo-proj.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----\\n',
+    })
+  );
+  assert.equal(sa.projectId, 'demo-proj');
+  assert.equal(sa.clientEmail, 'admin@demo-proj.iam.gserviceaccount.com');
+  assert.ok(sa.privateKey?.includes('\nABC\n'));
+
+  assert.throws(() => parseServiceAccountJson(''));
+  assert.throws(() => parseServiceAccountJson('{invalid-json'));
+
+  assert.equal(extractBearerToken('Bearer abcdef123456'), 'abcdef123456');
+  assert.equal(extractBearerToken('Basic xyz'), null);
+
+  const okStu = normalizeAndValidateImportStudent({
+    studentCode: ' ct100110 ',
+    fullName: '  Nguyễn   Văn A ',
+    className: ' ct0a ',
+  });
+  assert.equal(okStu.ok, true);
+  if (okStu.ok) {
+    assert.equal(okStu.data.studentCodeUpper, 'CT100110');
+    assert.equal(okStu.data.email, 'ct100110@actvn.edu.vn');
+    assert.equal(okStu.data.defaultPassword, 'ct100110');
+    assert.equal(okStu.data.fullName, 'Nguyễn Văn A');
+    assert.equal(okStu.data.className, 'CT0A');
+  }
+
+  const shortStu = normalizeAndValidateImportStudent({
+    studentCode: 'CT01',
+    fullName: 'Nguyễn Văn A',
+    className: 'CT0A',
+  });
+  assert.equal(shortStu.ok, false);
+
+  const missingName = normalizeAndValidateImportStudent({
+    studentCode: 'CT100110',
+    fullName: '   ',
+    className: 'CT0A',
+  });
+  assert.equal(missingName.ok, false);
+});
+
+test('parseStudentAccountsSheetRows reads only studentCode, fullName, className and chunkList splits batches cleanly', () => {
+  const sheet: unknown[][] = [
+    ['DANH SÁCH SINH VIÊN KMA'],
+    [],
+    ['STT', 'Mã sinh viên', 'Họ và tên', 'Lớp', 'Có mặt', 'Ghi chú'],
+    [1, 'ct110159', 'Nguyễn Văn A', 'ct0a', '', 'Không cần cột có mặt'],
+    [2, 'AT190204', 'Lê Thu Hà', 'AT19B', 'X', ''],
+    [3, 'CT110159', 'Trùng mã', 'CT0A', 'X', ''],
+    [4, 'CT01', 'Mã quá ngắn', 'CT0A', 'X', ''],
+  ];
+
+  const parsed = parseStudentAccountsSheetRows(sheet);
+  assert.equal(parsed.fatalError, null);
+  assert.equal(parsed.students.length, 2);
+  assert.equal(parsed.duplicateCount, 1);
+  assert.equal(parsed.invalidCount, 1);
+  assert.deepEqual(parsed.students[0], {
+    studentCode: 'CT110159',
+    fullName: 'Nguyễn Văn A',
+    className: 'CT0A',
+  });
+
+  const chunks = chunkList(Array.from({ length: 62 }, (_, i) => i), 25);
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks[0].length, 25);
+  assert.equal(chunks[1].length, 25);
+  assert.equal(chunks[2].length, 12);
+});
+
+test('default password detection and in-web reminder notification add/deduplicate/remove cleanly', () => {
+  assert.equal(isUsingDefaultPassword('CT100110@actvn.edu.vn', 'ct100110'), true);
+  assert.equal(isUsingDefaultPassword('ct100110@actvn.edu.vn', 'CT100110'), false);
+  assert.equal(isUsingDefaultPassword('ct100110@actvn.edu.vn', 'NewPass123!'), false);
+
+  const now = new Date('2026-12-10T08:00:00Z');
+  const withReminder = syncStudentWebNotifications({
+    studentCode: 'CT100110',
+    events: [],
+    myParticipations: [],
+    currentSemesterId: 'sem1',
+    existingItems: [],
+    isDefaultPassword: true,
+    now,
+  });
+  assert.equal(withReminder.hasNewItems, true);
+  assert.equal(withReminder.items.length, 1);
+  assert.equal(withReminder.items[0].key, DEFAULT_PASSWORD_REMINDER_KEY);
+  assert.ok(withReminder.items[0].body.includes('mật khẩu mặc định'));
+
+  // Deduplicated on next sync
+  const deduped = syncStudentWebNotifications({
+    studentCode: 'CT100110',
+    events: [],
+    myParticipations: [],
+    currentSemesterId: 'sem1',
+    existingItems: withReminder.items,
+    isDefaultPassword: true,
+    now,
+  });
+  assert.equal(deduped.hasNewItems, false);
+  assert.equal(deduped.items.length, 1);
+
+  // Removed immediately when flag turns false (after password change)
+  const cleared = syncStudentWebNotifications({
+    studentCode: 'CT100110',
+    events: [],
+    myParticipations: [],
+    currentSemesterId: 'sem1',
+    existingItems: deduped.items,
+    isDefaultPassword: false,
+    now,
+  });
+  assert.equal(cleared.items.length, 0);
+});
+
 

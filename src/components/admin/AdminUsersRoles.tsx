@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   Award,
   CheckCircle2,
   Eye,
+  FileSpreadsheet,
+  Loader2,
   Search,
   Shield,
   ShieldAlert,
@@ -15,6 +18,8 @@ import {
   calculateApprovedPointsForSemester,
   canAdminToggleRole,
   formatDateVN,
+  formatUserFacingErrorMessage,
+  parseStudentAccountsSheetRows,
 } from '../../utils/logic';
 
 export const AdminUsersRoles: React.FC = () => {
@@ -26,6 +31,7 @@ export const AdminUsersRoles: React.FC = () => {
     events,
     participations,
     toggleUserAdminRole,
+    importStudentAccountsFromExcel,
   } = useApp();
 
   const [classFilter, setClassFilter] = useState<string>('ALL');
@@ -43,6 +49,21 @@ export const AdminUsersRoles: React.FC = () => {
   } | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Nạp tài khoản sinh viên từ Excel theo từng lô
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+  } | null>(null);
+  const [importSummary, setImportSummary] = useState<{
+    created: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    errors: Array<{ studentCode: string; reason: string }>;
+  } | null>(null);
 
   const eventsById = useMemo(() => {
     const map: Record<string, EventDoc> = {};
@@ -118,13 +139,76 @@ export const AdminUsersRoles: React.FC = () => {
       );
       setFeedbackMsg(
         roleChangeTarget.nextRole === 'admin'
-          ? `Đã bổ nhiệm quyền Quản trị viên (Admin) cho ${roleChangeTarget.user.fullName} (${roleChangeTarget.user.studentCode}).`
-          : `Đã thu hồi quyền Quản trị viên của ${roleChangeTarget.user.fullName} (${roleChangeTarget.user.studentCode}).`
+          ? `Đã bổ nhiệm Admin cho ${roleChangeTarget.user.fullName} (${roleChangeTarget.user.studentCode}).`
+          : `Đã thu hồi quyền Admin của ${roleChangeTarget.user.fullName} (${roleChangeTarget.user.studentCode}).`
       );
       setRoleChangeTarget(null);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể thay đổi quyền tài khoản.');
+      setErrorMsg(formatUserFacingErrorMessage(err));
       setRoleChangeTarget(null);
+    }
+  };
+
+  const handleImportAccountsExcelChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setErrorMsg(null);
+    setFeedbackMsg(null);
+    setImportSummary(null);
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        setErrorMsg('File Excel không có dữ liệu.');
+        return;
+      }
+
+      const worksheet = workbook.Sheets[firstSheetName];
+      const rows2D = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+        header: 1,
+        defval: '',
+      });
+      const parsed = parseStudentAccountsSheetRows(rows2D);
+      if (parsed.fatalError) {
+        setErrorMsg(parsed.fatalError);
+        return;
+      }
+
+      if (parsed.students.length === 0) {
+        setErrorMsg('Không có dòng sinh viên hợp lệ.');
+        return;
+      }
+
+      setImportingExcel(true);
+      setImportProgress({ processed: 0, total: parsed.students.length });
+
+      const result = await importStudentAccountsFromExcel(
+        parsed.students,
+        (processed, total) => {
+          setImportProgress({ processed, total });
+        }
+      );
+
+      setImportSummary({
+        created: result.created,
+        updated: result.updated,
+        skipped: result.skipped + parsed.duplicateCount,
+        failed: result.failed + parsed.invalidCount,
+        errors: result.errors,
+      });
+    } catch (err: unknown) {
+      setErrorMsg(formatUserFacingErrorMessage(err));
+    } finally {
+      setImportingExcel(false);
+      setImportProgress(null);
+      if (excelInputRef.current) {
+        excelInputRef.current.value = '';
+      }
     }
   };
 
@@ -158,17 +242,45 @@ export const AdminUsersRoles: React.FC = () => {
     <div className="space-y-6 text-[#1C1917]">
       {/* Bộ lọc Lớp, Vai trò & Tìm kiếm tức thì */}
       <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 border-b border-[#EFE6E0] pb-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-[#EFE6E0] pb-4">
           <div>
             <h2 className="text-base font-bold text-[#1C1917]">
               Quản lý Sinh viên, Lớp & Phân quyền Admin
             </h2>
           </div>
-          <div className="text-xs font-mono tabular-nums text-[#78716C]">
-            Tổng số hồ sơ: <strong className="text-[#1C1917]">{users.length}</strong> · Admin:{' '}
-            <strong className="text-[#1C1917]">
-              {users.filter((u) => u.role === 'admin').length}
-            </strong>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-xs font-mono tabular-nums text-[#78716C]">
+              Tổng số hồ sơ: <strong className="text-[#1C1917]">{users.length}</strong> · Admin:{' '}
+              <strong className="text-[#1C1917]">
+                {users.filter((u) => u.role === 'admin').length}
+              </strong>
+            </div>
+
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleImportAccountsExcelChange}
+              aria-label="Chọn file Excel nạp tài khoản sinh viên"
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={importingExcel}
+              onClick={() => excelInputRef.current?.click()}
+              className="h-9 px-3.5 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              {importingExcel ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4" />
+              )}
+              <span>
+                {importingExcel && importProgress
+                  ? `Đang nạp ${importProgress.processed}/${importProgress.total}`
+                  : 'Nhập Excel'}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -234,6 +346,74 @@ export const AdminUsersRoles: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {importingExcel && importProgress && (
+          <div
+            role="status"
+            className="bg-[#FFF7ED] border border-[#FED7AA] rounded-xl px-4 py-3 space-y-2 text-xs text-[#9A3412] font-semibold"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                Đang nạp {importProgress.processed}/{importProgress.total}
+              </span>
+              <span className="font-mono tabular-nums">
+                {Math.round(
+                  (importProgress.processed / Math.max(1, importProgress.total)) * 100
+                )}
+                %
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-[#FFEDD5] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#DC2626] transition-all duration-200"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      (importProgress.processed / Math.max(1, importProgress.total)) * 100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {importSummary && (
+          <div
+            role="status"
+            className="bg-[#DCFCE7] border border-[#BBF7D0] rounded-xl px-4 py-3 space-y-2 text-xs text-[#15803D]"
+          >
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <div className="flex items-center gap-2 flex-wrap">
+                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span>
+                  Tạo mới: {importSummary.created} · Cập nhật: {importSummary.updated} · Bỏ qua:{' '}
+                  {importSummary.skipped} · Lỗi: {importSummary.failed}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportSummary(null)}
+                aria-label="Đóng kết quả nạp Excel"
+                className="w-6 h-6 rounded-md hover:bg-[#BBF7D0]/60 flex items-center justify-center text-[#15803D] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {importSummary.errors.length > 0 && (
+              <ul className="max-h-32 overflow-y-auto bg-[#FFFFFF] border border-[#FECACA] rounded-lg divide-y divide-[#FEE2E2] text-[#DC2626] font-medium">
+                {importSummary.errors.map((errItem, idx) => (
+                  <li key={`${errItem.studentCode}_${idx}`} className="px-3 py-1.5 flex gap-2">
+                    <span className="font-mono font-bold shrink-0">{errItem.studentCode}</span>
+                    <span>{errItem.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {feedbackMsg && (
           <div
@@ -304,13 +484,9 @@ export const AdminUsersRoles: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4 text-xs">
                       {u.uid ? (
-                        <span className="text-[#15803D] font-semibold">
-                          Đã xác thực & kích hoạt
-                        </span>
+                        <span className="text-[#15803D] font-semibold">Đã kích hoạt</span>
                       ) : (
-                        <span className="text-[#78716C]">
-                          Tạo từ Excel (Chưa đăng ký)
-                        </span>
+                        <span className="text-[#78716C]">Chưa kích hoạt</span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-[#15803D]">
