@@ -11,8 +11,11 @@ import {
   ClipboardList,
   Clock,
   Download,
+  Edit3,
   FileSpreadsheet,
   Image as ImageIcon,
+  Layers,
+  Lock,
   Plus,
   QrCode,
   Search,
@@ -27,6 +30,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import {
   EventDoc,
+  EventStatus,
   ExcelParsedRow,
   ExcelParseResult,
   MilestoneReviewStatus,
@@ -35,6 +39,7 @@ import {
 import {
   cleanDecimalPoints,
   computeDefaultRegistrationEndAt,
+  computeImagesExpireAt,
   evaluateCheckInWindow,
   evaluateCheckOutWindow,
   evaluateEventRegistrationWindow,
@@ -42,6 +47,7 @@ import {
   formatPoints,
   formatUserFacingErrorMessage,
   getEffectiveEventPointsForParticipation,
+  getEffectiveEventStatus,
   getOptimizedCloudinaryThumbnailUrl,
   getParticipationResultSummary,
   isValidStudentCodeFormat,
@@ -54,8 +60,15 @@ import {
 import {
   exportEventAttendanceExcel,
   exportEventRegistrationExcel,
+  exportMultiSessionAttendanceExcel,
+  exportMultiSessionRegistrationExcel,
   hasPendingParticipation,
 } from '../../utils/exportEventExcel';
+import {
+  getGroupDisplayTitle,
+  getGroupSessions,
+  getSessionDisplayLabel,
+} from '../../utils/multiSessionEvents';
 import { useServerClock } from '../../utils/serverClock';
 
 interface Props {
@@ -96,6 +109,9 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     participations,
     updateEventRegistrationSettings,
     updateEventMilestoneSettings,
+    updateEventSessionDetails,
+    finalizeEvent,
+    fetchGroupParticipations,
     reviewStudentMilestonePhoto,
     batchApproveEventPendingPhotos,
     upsertManualParticipation,
@@ -104,10 +120,29 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   } = useApp();
   const serverNow = useServerClock();
 
+  const [activeEventId, setActiveEventId] = useState<string>(eventId);
+  useEffect(() => {
+    setActiveEventId(eventId);
+  }, [eventId]);
+
   const currentEvent = useMemo(
-    () => events.find((e) => e.id === eventId) || null,
-    [events, eventId]
+    () => events.find((e) => e.id === activeEventId) || events.find((e) => e.id === eventId) || null,
+    [events, activeEventId, eventId]
   );
+
+  const groupSessions = useMemo(
+    () => getGroupSessions(events, currentEvent),
+    [events, currentEvent]
+  );
+  const isMultiSession = groupSessions.length > 1;
+
+  const participantCountByEventId = useMemo(() => {
+    const map: Record<string, number> = {};
+    participations.forEach((p) => {
+      map[p.eventId] = (map[p.eventId] || 0) + 1;
+    });
+    return map;
+  }, [participations]);
 
   const semesterName = useMemo(() => {
     if (!currentEvent) return '';
@@ -177,6 +212,47 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   });
   const [savingCoSettings, setSavingCoSettings] = useState<boolean>(false);
 
+  // Đồng bộ lại các ô cài đặt khi chuyển sang buổi khác
+  useEffect(() => {
+    if (!currentEvent) return;
+    setIsRegOpenToggle(
+      currentEvent.isRegistrationOpen !== undefined ? Boolean(currentEvent.isRegistrationOpen) : true
+    );
+    setRegStartStr(toDatetimeLocalInputString(currentEvent.registrationStartAt));
+    setRegEndStr(
+      toDatetimeLocalInputString(
+        currentEvent.registrationEndAt || computeDefaultRegistrationEndAt(currentEvent.eventDate)
+      )
+    );
+    setCiStartStr(toDatetimeLocalInputString(currentEvent.checkInStartAt));
+    if (currentEvent.checkInEndAt) {
+      setCiEndStr(toDatetimeLocalInputString(currentEvent.checkInEndAt));
+    } else {
+      const ciStart = toDateObject(currentEvent.checkInStartAt);
+      setCiEndStr(
+        ciStart && currentEvent.checkInDurationMinutes
+          ? toDatetimeLocalInputString(
+              new Date(ciStart.getTime() + currentEvent.checkInDurationMinutes * 60000)
+            )
+          : ''
+      );
+    }
+    setCoStartStr(toDatetimeLocalInputString(currentEvent.checkOutStartAt));
+    if (currentEvent.checkOutEndAt) {
+      setCoEndStr(toDatetimeLocalInputString(currentEvent.checkOutEndAt));
+    } else {
+      const coStart = toDateObject(currentEvent.checkOutStartAt);
+      setCoEndStr(
+        coStart && currentEvent.checkOutDurationMinutes
+          ? toDatetimeLocalInputString(
+              new Date(coStart.getTime() + currentEvent.checkOutDurationMinutes * 60000)
+            )
+          : ''
+      );
+    }
+    setLightboxIndex(null);
+  }, [currentEvent?.id]);
+
   const ciOpenNow = currentEvent ? evaluateCheckInWindow(currentEvent, serverNow).isOpen : false;
   const coOpenNow = currentEvent ? evaluateCheckOutWindow(currentEvent, serverNow).isOpen : false;
 
@@ -221,13 +297,24 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   // --- STATE XUẤT EXCEL ---
   const [showExportPendingConfirm, setShowExportPendingConfirm] = useState<boolean>(false);
   const [exportingType, setExportingType] = useState<'registrations' | 'attendance' | null>(null);
+  const pendingAttendancePartsRef = useRef<ParticipationDoc[] | null>(null);
 
-  // Danh sách bản ghi của sự kiện hiện tại
+  // --- STATE SỬA & CHỐT RIÊNG 1 BUỔI ---
+  const [showEditSessionModal, setShowEditSessionModal] = useState<boolean>(false);
+  const [editSessionLabel, setEditSessionLabel] = useState<string>('');
+  const [editSessionDateStr, setEditSessionDateStr] = useState<string>('');
+  const [editSessionStatus, setEditSessionStatus] = useState<EventStatus>('upcoming');
+  const [editSessionError, setEditSessionError] = useState<string | null>(null);
+  const [savingSessionEdit, setSavingSessionEdit] = useState<boolean>(false);
+  const [showFinalizeSessionModal, setShowFinalizeSessionModal] = useState<boolean>(false);
+
+  // Danh sách bản ghi của sự kiện (hoặc buổi) hiện tại
+  const currentEventId = currentEvent?.id || activeEventId;
   const eventParticipations = useMemo(() => {
     return participations
-      .filter((p) => p.eventId === eventId)
+      .filter((p) => p.eventId === currentEventId)
       .sort((a, b) => a.studentCode.localeCompare(b.studentCode));
-  }, [participations, eventId]);
+  }, [participations, currentEventId]);
 
   // Lọc tìm kiếm cho Tab 1 (Danh sách đăng kí)
   const filteredRegistrationRows = useMemo(() => {
@@ -611,14 +698,22 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
-  // Xuất Excel Loại 1: Danh sách đăng ký (5 cột chuẩn)
+  // Xuất Excel Loại 1: Danh sách đăng ký (5 cột chuẩn; nhiều buổi -> nhiều sheet)
   const handleExportRegistrationsExcel = async () => {
     setBannerMsg(null);
     setErrorMsg(null);
     setExportingType('registrations');
     try {
-      const result = await exportEventRegistrationExcel(currentEvent, eventParticipations);
-      setBannerMsg(`Đã xuất Excel danh sách đăng ký (${result.rowCount} sinh viên).`);
+      if (isMultiSession) {
+        const groupParts = await fetchGroupParticipations(groupSessions.map((s) => s.id));
+        const result = await exportMultiSessionRegistrationExcel(groupSessions, groupParts);
+        setBannerMsg(
+          `Đã xuất Excel danh sách đăng ký (${result.sheetCount} buổi · ${result.rowCount} lượt).`
+        );
+      } else {
+        const result = await exportEventRegistrationExcel(currentEvent, eventParticipations);
+        setBannerMsg(`Đã xuất Excel danh sách đăng ký (${result.rowCount} sinh viên).`);
+      }
     } catch (err: unknown) {
       setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
@@ -626,15 +721,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
-  // Thực thi xuất Excel Loại 2: Danh sách tham gia đầy đủ trạng thái (6 cột chuẩn)
-  const executeExportAttendanceExcel = async () => {
+  // Thực thi xuất Excel Loại 2: Danh sách tham gia đầy đủ trạng thái (6 cột chuẩn; nhiều buổi -> nhiều sheet)
+  const executeExportAttendanceExcel = async (preloadedParts?: ParticipationDoc[] | null) => {
     setShowExportPendingConfirm(false);
     setBannerMsg(null);
     setErrorMsg(null);
     setExportingType('attendance');
     try {
-      const result = await exportEventAttendanceExcel(currentEvent, eventParticipations);
-      setBannerMsg(`Đã xuất Excel danh sách tham gia (${result.rowCount} sinh viên).`);
+      if (isMultiSession) {
+        const groupParts =
+          preloadedParts ||
+          pendingAttendancePartsRef.current ||
+          (await fetchGroupParticipations(groupSessions.map((s) => s.id)));
+        pendingAttendancePartsRef.current = null;
+        const result = await exportMultiSessionAttendanceExcel(groupSessions, groupParts);
+        setBannerMsg(
+          `Đã xuất Excel danh sách tham gia (${result.sheetCount} buổi · ${result.rowCount} lượt).`
+        );
+      } else {
+        const result = await exportEventAttendanceExcel(currentEvent, eventParticipations);
+        setBannerMsg(`Đã xuất Excel danh sách tham gia (${result.rowCount} sinh viên).`);
+      }
     } catch (err: unknown) {
       setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
@@ -642,14 +749,86 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     setBannerMsg(null);
     setErrorMsg(null);
+    if (isMultiSession) {
+      setExportingType('attendance');
+      try {
+        const groupParts = await fetchGroupParticipations(groupSessions.map((s) => s.id));
+        if (hasPendingParticipation(groupParts)) {
+          pendingAttendancePartsRef.current = groupParts;
+          setExportingType(null);
+          setShowExportPendingConfirm(true);
+          return;
+        }
+        await executeExportAttendanceExcel(groupParts);
+      } catch (err: unknown) {
+        setErrorMsg(formatUserFacingErrorMessage(err));
+        setExportingType(null);
+      }
+      return;
+    }
+
     if (hasPendingParticipation(eventParticipations)) {
       setShowExportPendingConfirm(true);
       return;
     }
     void executeExportAttendanceExcel();
+  };
+
+  const openEditSessionModal = () => {
+    setEditSessionLabel(getSessionDisplayLabel(currentEvent));
+    setEditSessionDateStr(
+      toDatetimeLocalInputString(toDateObject(currentEvent.eventDate) || serverNow)
+    );
+    setEditSessionStatus(getEffectiveEventStatus(currentEvent, serverNow));
+    setEditSessionError(null);
+    setShowEditSessionModal(true);
+  };
+
+  const handleSaveSessionEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditSessionError(null);
+    if (!editSessionLabel.trim()) {
+      setEditSessionError('Vui lòng nhập tên buổi.');
+      return;
+    }
+    const parsedDate = new Date(editSessionDateStr);
+    if (Number.isNaN(parsedDate.getTime())) {
+      setEditSessionError('Ngày diễn ra không hợp lệ.');
+      return;
+    }
+    setSavingSessionEdit(true);
+    try {
+      await updateEventSessionDetails(currentEvent.id, {
+        sessionLabel: editSessionLabel.trim(),
+        eventDate: parsedDate,
+        status: editSessionStatus,
+      });
+      setShowEditSessionModal(false);
+      setBannerMsg(`Đã cập nhật buổi "${editSessionLabel.trim()}".`);
+    } catch (err: unknown) {
+      setEditSessionError(formatUserFacingErrorMessage(err));
+    } finally {
+      setSavingSessionEdit(false);
+    }
+  };
+
+  const handleConfirmFinalizeCurrentSession = async () => {
+    setShowFinalizeSessionModal(false);
+    setBannerMsg(null);
+    setErrorMsg(null);
+    try {
+      await finalizeEvent(currentEvent.id);
+      setBannerMsg(
+        `Đã chốt danh sách "${
+          isMultiSession ? getSessionDisplayLabel(currentEvent) : currentEvent.title
+        }".`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(formatUserFacingErrorMessage(err));
+    }
   };
 
   const parsedManualMaxPoints = (() => {
@@ -874,17 +1053,50 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               <span className="font-mono">{formatDateVN(currentEvent.eventDate, true)}</span>
               <span>·</span>
               <span className="font-mono font-bold text-[#15803D]">
-                +{formatPoints(currentEvent.points)} điểm rèn luyện
+                +{formatPoints(currentEvent.points)} điểm
               </span>
+              {isMultiSession && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-md bg-[#FFF7ED] text-[#9A3412] border border-[#FED7AA]">
+                  <Layers className="w-3 h-3" />
+                  <span>{groupSessions.length} buổi</span>
+                </span>
+              )}
             </div>
             <h2 className="text-lg font-bold text-[#1C1917] leading-snug mt-0.5 truncate">
-              {currentEvent.title}
+              {isMultiSession ? getGroupDisplayTitle(currentEvent) : currentEvent.title}
             </h2>
           </div>
         </div>
 
-        {/* Bên phải: 3 nút công cụ quản trị */}
+        {/* Bên phải: Nút công cụ quản trị */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isMultiSession && (
+            <>
+              <button
+                type="button"
+                onClick={openEditSessionModal}
+                className="h-10 px-3 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Sửa buổi</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={currentEvent.status === 'finalized'}
+                onClick={() => setShowFinalizeSessionModal(true)}
+                className={`h-10 px-3 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  currentEvent.status === 'finalized'
+                    ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
+                    : 'bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] cursor-pointer'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{currentEvent.status === 'finalized' ? 'Đã chốt buổi' : 'Chốt buổi này'}</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -919,7 +1131,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           <button
             type="button"
             disabled={exportingType !== null}
-            onClick={handleExportExcel}
+            onClick={() => void handleExportExcel()}
             className="h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
@@ -929,6 +1141,59 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
           </button>
         </div>
       </div>
+
+      {/* Thanh Tab chuyển Buổi (chỉ hiện đối với sự kiện nhiều buổi) */}
+      {isMultiSession && (
+        <div
+          role="tablist"
+          aria-label="Danh sách buổi của sự kiện"
+          className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-2 flex items-center gap-1.5 overflow-x-auto"
+        >
+          {groupSessions.map((session) => {
+            const isSelected = session.id === currentEvent.id;
+            const sessionCount = participantCountByEventId[session.id] || 0;
+            const label = getSessionDisplayLabel(session);
+            const dateStr = formatDateVN(session.eventDate, false);
+            return (
+              <button
+                key={session.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => {
+                  setBannerMsg(null);
+                  setErrorMsg(null);
+                  setActiveEventId(session.id);
+                }}
+                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                  isSelected
+                    ? 'bg-[#DC2626] text-white border-[#DC2626] shadow-xs'
+                    : 'bg-[#FAF7F5] text-[#57534E] border-[#EFE6E0] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
+                }`}
+              >
+                {session.status === 'finalized' && <Lock className="w-3.5 h-3.5 shrink-0" />}
+                <span>{label}</span>
+                <span
+                  className={`font-mono text-[11px] ${
+                    isSelected ? 'text-white/85' : 'text-[#78716C]'
+                  }`}
+                >
+                  {dateStr}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] ${
+                    isSelected
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4]'
+                  }`}
+                >
+                  {sessionCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {bannerMsg && (
         <div
@@ -2273,7 +2538,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowExportPendingConfirm(false)}
+                onClick={() => {
+                  pendingAttendancePartsRef.current = null;
+                  setShowExportPendingConfirm(false);
+                }}
                 className="h-9 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer transition-colors"
               >
                 Hủy
@@ -2284,6 +2552,163 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                 className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer transition-colors"
               >
                 Tiếp tục
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SỬA THÔNG TIN RIÊNG CỦA 1 BUỔI */}
+      {showEditSessionModal && isMultiSession && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-session-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xl rounded-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 id="edit-session-modal-title" className="text-base font-bold text-[#1C1917]">
+                Sửa buổi
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEditSessionModal(false)}
+                aria-label="Đóng hộp thoại sửa buổi"
+                className="w-8 h-8 rounded-lg hover:bg-[#FAF7F5] flex items-center justify-center text-[#78716C] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editSessionError && (
+              <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
+                {editSessionError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveSessionEdit} className="space-y-3.5">
+              <div>
+                <label
+                  htmlFor="edit-session-label-input"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
+                >
+                  Tên buổi <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  id="edit-session-label-input"
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editSessionLabel}
+                  onChange={(e) => setEditSessionLabel(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-session-date-input"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
+                >
+                  Ngày diễn ra <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  id="edit-session-date-input"
+                  type="datetime-local"
+                  required
+                  value={editSessionDateStr}
+                  onChange={(e) => setEditSessionDateStr(e.target.value)}
+                  className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-session-status-input"
+                  className="block text-xs font-semibold text-[#1C1917] mb-1"
+                >
+                  Trạng thái
+                </label>
+                <select
+                  id="edit-session-status-input"
+                  value={editSessionStatus}
+                  onChange={(e) => setEditSessionStatus(e.target.value as EventStatus)}
+                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                >
+                  <option value="upcoming">Sắp diễn ra</option>
+                  <option value="ongoing">Đang diễn ra</option>
+                  <option value="reviewing">Đang đối soát</option>
+                  <option value="finalized">Đã chốt danh sách</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditSessionModal(false)}
+                  className="h-9 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSessionEdit}
+                  className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl cursor-pointer"
+                >
+                  {savingSessionEdit ? 'Đang lưu...' : 'Lưu buổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN CHỐT RIÊNG 1 BUỔI */}
+      {showFinalizeSessionModal && isMultiSession && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="finalize-session-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xl rounded-2xl w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-center gap-2.5 text-[#DC2626]">
+              <Lock className="w-5 h-5 shrink-0" />
+              <h3 id="finalize-session-modal-title" className="text-base font-bold text-[#1C1917]">
+                Chốt buổi "{getSessionDisplayLabel(currentEvent)}"
+              </h3>
+            </div>
+
+            <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3 text-xs text-[#78716C] space-y-1">
+              <div>
+                • Điểm chuẩn:{' '}
+                <strong className="font-mono text-[#15803D]">
+                  +{formatPoints(currentEvent.points)} điểm
+                </strong>
+              </div>
+              <div>
+                • Hạn lưu ảnh:{' '}
+                <strong className="font-mono text-[#1C1917]">
+                  {formatDateVN(computeImagesExpireAt(new Date()), true)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowFinalizeSessionModal(false)}
+                className="h-9 px-4 text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] rounded-xl cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmFinalizeCurrentSession()}
+                className="h-9 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
+              >
+                Xác nhận chốt
               </button>
             </div>
           </div>

@@ -74,7 +74,8 @@ service cloud.firestore {
           'isCheckInOpen', 'isCheckOutOpen',
           'checkInStartAt', 'checkInEndAt', 'checkInDurationMinutes',
           'checkOutStartAt', 'checkOutEndAt', 'checkOutDurationMinutes',
-          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt', 'createdAt'
+          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt', 'createdAt',
+          'groupId', 'groupTitle', 'sessionLabel', 'sessionOrder'
         ])
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
         && isValidId(d.semesterId)
@@ -96,7 +97,11 @@ service cloud.firestore {
         && (d.finalizedAt == null || d.finalizedAt is timestamp)
         && (d.imagesExpireAt == null || d.imagesExpireAt is timestamp)
         && (d.imagesPurgedAt == null || d.imagesPurgedAt is timestamp)
-        && d.createdAt is timestamp;
+        && d.createdAt is timestamp
+        && (d.get('groupId', null) == null || isValidId(d.groupId))
+        && (d.get('groupTitle', null) == null || (d.groupTitle is string && d.groupTitle.size() >= 1 && d.groupTitle.size() <= 200))
+        && (d.get('sessionLabel', null) == null || (d.sessionLabel is string && d.sessionLabel.size() >= 1 && d.sessionLabel.size() <= 100))
+        && (d.get('sessionOrder', null) == null || (d.sessionOrder is int && d.sessionOrder >= 1 && d.sessionOrder <= 100));
     }
 
     function isValidParticipation(d) {
@@ -304,7 +309,8 @@ service cloud.firestore {
           'isCheckInOpen', 'isCheckOutOpen',
           'checkInStartAt', 'checkInEndAt', 'checkInDurationMinutes',
           'checkOutStartAt', 'checkOutEndAt', 'checkOutDurationMinutes',
-          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt'
+          'finalizedAt', 'imagesExpireAt', 'imagesPurgedAt',
+          'groupId', 'groupTitle', 'sessionLabel', 'sessionOrder'
         ])
         && isAdminRole();
 

@@ -64,6 +64,11 @@ export interface EventDoc {
   imagesExpireAt: Timestamp | Date | null;
   imagesPurgedAt: Timestamp | Date | null;
   createdAt: Timestamp | Date | null;
+  // Sự kiện nhiều buổi (tùy chọn — null/undefined đối với sự kiện 1 buổi)
+  groupId?: string | null;
+  groupTitle?: string | null;
+  sessionLabel?: string | null;
+  sessionOrder?: number | null;
 }
 
 /**

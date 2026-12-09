@@ -1,6 +1,11 @@
 import ExcelJS from 'exceljs';
 import { EventDoc, MilestoneReviewStatus, ParticipationDoc } from '../types/models';
 import { formatDateVN, getParticipationResultSummary, toDateObject } from './logic';
+import {
+  getGroupDisplayTitle,
+  getSessionDisplayLabel,
+  sanitizeExcelSheetName,
+} from './multiSessionEvents';
 
 const SHEET_NAME = 'Danh Sach';
 const DEFAULT_FONT_NAME = 'Times New Roman';
@@ -184,10 +189,11 @@ function getValidEventDateText(eventDate: unknown): string | null {
 
 function setupCommonHeaderAndPage(
   workbook: ExcelJS.Workbook,
+  sheetName: string,
   lastColLetter: 'E' | 'F',
   columnWidths: number[]
 ): ExcelJS.Worksheet {
-  const worksheet = workbook.addWorksheet(SHEET_NAME, {
+  const worksheet = workbook.addWorksheet(sheetName, {
     pageSetup: {
       paperSize: 9,
       orientation: 'portrait',
@@ -261,18 +267,13 @@ function setupCommonHeaderAndPage(
   return worksheet;
 }
 
-/**
- * Tạo Workbook ExcelJS cho Loại 1: Danh sách đăng ký (5 cột)
- */
-export function buildRegistrationWorkbook(
-  event: Pick<EventDoc, 'title' | 'eventDate'>,
+function appendRegistrationSheet(
+  workbook: ExcelJS.Workbook,
+  sheetName: string,
+  row7Text: string,
   participations: ParticipationDoc[]
-): { workbook: ExcelJS.Workbook; rows: RegistrationExcelRow[]; fileName: string } {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = setupCommonHeaderAndPage(workbook, 'E', [6, 14, 28, 10, 55]);
-
-  const dateStr = getValidEventDateText(event.eventDate);
-  const cleanTitle = event.title.trim();
+): RegistrationExcelRow[] {
+  const worksheet = setupCommonHeaderAndPage(workbook, sheetName, 'E', [6, 14, 28, 10, 55]);
 
   // Dòng 6 & Dòng 7 (gộp A:E)
   worksheet.mergeCells('A6:E6');
@@ -283,7 +284,7 @@ export function buildRegistrationWorkbook(
 
   worksheet.mergeCells('A7:E7');
   const a7 = worksheet.getCell('A7');
-  a7.value = dateStr ? `${cleanTitle} (ngày ${dateStr})` : cleanTitle;
+  a7.value = row7Text;
   a7.font = { name: DEFAULT_FONT_NAME, size: 13, bold: true };
   a7.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   if (String(a7.value).length > 65) {
@@ -323,30 +324,23 @@ export function buildRegistrationWorkbook(
     });
   });
 
-  return {
-    workbook,
-    rows,
-    fileName: getRegistrationExcelFilename(event.title),
-  };
+  return rows;
 }
 
-/**
- * Tạo Workbook ExcelJS cho Loại 2: Danh sách tham gia đầy đủ trạng thái (6 cột)
- */
-export function buildAttendanceWorkbook(
-  event: Pick<EventDoc, 'title' | 'eventDate' | 'points'>,
+function appendAttendanceSheet(
+  workbook: ExcelJS.Workbook,
+  sheetName: string,
+  row6UpperTitle: string,
+  row7Text: string,
+  event: Pick<EventDoc, 'points'>,
   participations: ParticipationDoc[]
-): { workbook: ExcelJS.Workbook; rows: AttendanceExcelRow[]; fileName: string } {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = setupCommonHeaderAndPage(workbook, 'F', [6, 14, 28, 10, 10, 55]);
-
-  const dateStr = getValidEventDateText(event.eventDate);
-  const cleanUpperTitle = event.title.trim().toUpperCase();
+): AttendanceExcelRow[] {
+  const worksheet = setupCommonHeaderAndPage(workbook, sheetName, 'F', [6, 14, 28, 10, 10, 55]);
 
   // Dòng 6 & Dòng 7 (gộp A:F)
   worksheet.mergeCells('A6:F6');
   const a6 = worksheet.getCell('A6');
-  a6.value = `DANH SÁCH THAM GIA SỰ KIỆN "${cleanUpperTitle}"`;
+  a6.value = `DANH SÁCH THAM GIA SỰ KIỆN "${row6UpperTitle}"`;
   a6.font = { name: DEFAULT_FONT_NAME, size: 14, bold: true };
   a6.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   if (String(a6.value).length > 60) {
@@ -355,7 +349,7 @@ export function buildAttendanceWorkbook(
 
   worksheet.mergeCells('A7:F7');
   const a7 = worksheet.getCell('A7');
-  a7.value = dateStr ? `(Ngày ${dateStr})` : '';
+  a7.value = row7Text;
   a7.font = { name: DEFAULT_FONT_NAME, size: 13, bold: true };
   a7.alignment = { horizontal: 'center', vertical: 'middle' };
 
@@ -399,10 +393,204 @@ export function buildAttendanceWorkbook(
     });
   });
 
+  return rows;
+}
+
+/**
+ * Tạo Workbook ExcelJS cho Loại 1: Danh sách đăng ký (5 cột) — Sự kiện 1 buổi
+ */
+export function buildRegistrationWorkbook(
+  event: Pick<EventDoc, 'title' | 'eventDate'>,
+  participations: ParticipationDoc[]
+): { workbook: ExcelJS.Workbook; rows: RegistrationExcelRow[]; fileName: string } {
+  const workbook = new ExcelJS.Workbook();
+  const dateStr = getValidEventDateText(event.eventDate);
+  const cleanTitle = event.title.trim();
+  const row7Text = dateStr ? `${cleanTitle} (ngày ${dateStr})` : cleanTitle;
+  const rows = appendRegistrationSheet(workbook, SHEET_NAME, row7Text, participations);
+
+  return {
+    workbook,
+    rows,
+    fileName: getRegistrationExcelFilename(event.title),
+  };
+}
+
+/**
+ * Tạo Workbook ExcelJS cho Loại 1: Danh sách đăng ký (5 cột) — Sự kiện nhiều buổi (mỗi buổi 1 sheet)
+ */
+export function buildMultiSessionRegistrationWorkbook(
+  sessions: Array<
+    Pick<EventDoc, 'id' | 'title' | 'eventDate' | 'groupTitle' | 'sessionLabel' | 'sessionOrder'>
+  >,
+  allParticipations: ParticipationDoc[]
+): {
+  workbook: ExcelJS.Workbook;
+  sheetNames: string[];
+  totalRows: number;
+  fileName: string;
+} {
+  const sortedSessions = [...sessions].sort((a, b) => {
+    const oa = typeof a.sessionOrder === 'number' ? a.sessionOrder : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.sessionOrder === 'number' ? b.sessionOrder : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return (toDateObject(a.eventDate)?.getTime() || 0) - (toDateObject(b.eventDate)?.getTime() || 0);
+  });
+
+  if (sortedSessions.length <= 1) {
+    const single = sortedSessions[0];
+    const singleParts = single
+      ? allParticipations.filter((p) => p.eventId === single.id)
+      : allParticipations;
+    const res = buildRegistrationWorkbook(
+      single || { title: 'Su kien', eventDate: new Date() },
+      singleParts
+    );
+    return {
+      workbook: res.workbook,
+      sheetNames: [SHEET_NAME],
+      totalRows: res.rows.length,
+      fileName: res.fileName,
+    };
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  const usedLowerNames = new Set<string>();
+  const sheetNames: string[] = [];
+  let totalRows = 0;
+
+  const groupTitle = getGroupDisplayTitle(sortedSessions[0]);
+
+  sortedSessions.forEach((session, idx) => {
+    const label = getSessionDisplayLabel(session);
+    const sheetName = sanitizeExcelSheetName(
+      session.sessionLabel,
+      usedLowerNames,
+      session.sessionOrder || idx + 1
+    );
+    sheetNames.push(sheetName);
+
+    const dateStr = getValidEventDateText(session.eventDate);
+    const row7Text = dateStr
+      ? `${groupTitle} - ${label} (ngày ${dateStr})`
+      : `${groupTitle} - ${label}`;
+    const sessionParts = allParticipations.filter((p) => p.eventId === session.id);
+    const rows = appendRegistrationSheet(workbook, sheetName, row7Text, sessionParts);
+    totalRows += rows.length;
+  });
+
+  return {
+    workbook,
+    sheetNames,
+    totalRows,
+    fileName: getRegistrationExcelFilename(groupTitle),
+  };
+}
+
+/**
+ * Tạo Workbook ExcelJS cho Loại 2: Danh sách tham gia đầy đủ trạng thái (6 cột) — Sự kiện 1 buổi
+ */
+export function buildAttendanceWorkbook(
+  event: Pick<EventDoc, 'title' | 'eventDate' | 'points'>,
+  participations: ParticipationDoc[]
+): { workbook: ExcelJS.Workbook; rows: AttendanceExcelRow[]; fileName: string } {
+  const workbook = new ExcelJS.Workbook();
+  const dateStr = getValidEventDateText(event.eventDate);
+  const cleanUpperTitle = event.title.trim().toUpperCase();
+  const row7Text = dateStr ? `(Ngày ${dateStr})` : '';
+  const rows = appendAttendanceSheet(
+    workbook,
+    SHEET_NAME,
+    cleanUpperTitle,
+    row7Text,
+    event,
+    participations
+  );
+
   return {
     workbook,
     rows,
     fileName: getAttendanceExcelFilename(event.title),
+  };
+}
+
+/**
+ * Tạo Workbook ExcelJS cho Loại 2: Danh sách tham gia (6 cột) — Sự kiện nhiều buổi (mỗi buổi 1 sheet)
+ */
+export function buildMultiSessionAttendanceWorkbook(
+  sessions: Array<
+    Pick<
+      EventDoc,
+      'id' | 'title' | 'eventDate' | 'points' | 'groupTitle' | 'sessionLabel' | 'sessionOrder'
+    >
+  >,
+  allParticipations: ParticipationDoc[]
+): {
+  workbook: ExcelJS.Workbook;
+  sheetNames: string[];
+  totalRows: number;
+  fileName: string;
+} {
+  const sortedSessions = [...sessions].sort((a, b) => {
+    const oa = typeof a.sessionOrder === 'number' ? a.sessionOrder : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.sessionOrder === 'number' ? b.sessionOrder : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return (toDateObject(a.eventDate)?.getTime() || 0) - (toDateObject(b.eventDate)?.getTime() || 0);
+  });
+
+  if (sortedSessions.length <= 1) {
+    const single = sortedSessions[0];
+    const singleParts = single
+      ? allParticipations.filter((p) => p.eventId === single.id)
+      : allParticipations;
+    const res = buildAttendanceWorkbook(
+      single || { title: 'Su kien', eventDate: new Date(), points: 0 },
+      singleParts
+    );
+    return {
+      workbook: res.workbook,
+      sheetNames: [SHEET_NAME],
+      totalRows: res.rows.length,
+      fileName: res.fileName,
+    };
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  const usedLowerNames = new Set<string>();
+  const sheetNames: string[] = [];
+  let totalRows = 0;
+
+  const groupTitle = getGroupDisplayTitle(sortedSessions[0]);
+  const upperGroupTitle = groupTitle.toUpperCase();
+
+  sortedSessions.forEach((session, idx) => {
+    const label = getSessionDisplayLabel(session);
+    const sheetName = sanitizeExcelSheetName(
+      session.sessionLabel,
+      usedLowerNames,
+      session.sessionOrder || idx + 1
+    );
+    sheetNames.push(sheetName);
+
+    const dateStr = getValidEventDateText(session.eventDate);
+    const row7Text = dateStr ? `(${label} - Ngày ${dateStr})` : `(${label})`;
+    const sessionParts = allParticipations.filter((p) => p.eventId === session.id);
+    const rows = appendAttendanceSheet(
+      workbook,
+      sheetName,
+      upperGroupTitle,
+      row7Text,
+      session,
+      sessionParts
+    );
+    totalRows += rows.length;
+  });
+
+  return {
+    workbook,
+    sheetNames,
+    totalRows,
+    fileName: getAttendanceExcelFilename(groupTitle),
   };
 }
 
@@ -433,6 +621,20 @@ export async function exportEventRegistrationExcel(
   return { rowCount: rows.length, fileName };
 }
 
+export async function exportMultiSessionRegistrationExcel(
+  sessions: Array<
+    Pick<EventDoc, 'id' | 'title' | 'eventDate' | 'groupTitle' | 'sessionLabel' | 'sessionOrder'>
+  >,
+  allParticipations: ParticipationDoc[]
+): Promise<{ rowCount: number; sheetCount: number; fileName: string }> {
+  const { workbook, sheetNames, totalRows, fileName } = buildMultiSessionRegistrationWorkbook(
+    sessions,
+    allParticipations
+  );
+  await triggerWorkbookDownload(workbook, fileName);
+  return { rowCount: totalRows, sheetCount: sheetNames.length, fileName };
+}
+
 export async function exportEventAttendanceExcel(
   event: Pick<EventDoc, 'title' | 'eventDate' | 'points'>,
   participations: ParticipationDoc[]
@@ -441,3 +643,21 @@ export async function exportEventAttendanceExcel(
   await triggerWorkbookDownload(workbook, fileName);
   return { rowCount: rows.length, fileName };
 }
+
+export async function exportMultiSessionAttendanceExcel(
+  sessions: Array<
+    Pick<
+      EventDoc,
+      'id' | 'title' | 'eventDate' | 'points' | 'groupTitle' | 'sessionLabel' | 'sessionOrder'
+    >
+  >,
+  allParticipations: ParticipationDoc[]
+): Promise<{ rowCount: number; sheetCount: number; fileName: string }> {
+  const { workbook, sheetNames, totalRows, fileName } = buildMultiSessionAttendanceWorkbook(
+    sessions,
+    allParticipations
+  );
+  await triggerWorkbookDownload(workbook, fileName);
+  return { rowCount: totalRows, sheetCount: sheetNames.length, fileName };
+}
+

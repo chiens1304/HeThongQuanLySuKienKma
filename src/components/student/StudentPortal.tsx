@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -21,6 +22,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
+import {
+  getSessionDisplayLabel,
+  groupEventsByGroupId,
+  isGroupedEvent,
+} from '../../utils/multiSessionEvents';
 import {
   calculateApprovedPointsForSemester,
   evaluateCheckInWindow,
@@ -68,6 +74,7 @@ export const StudentPortal: React.FC = () => {
     participations,
     setViewMode,
     registerForEvent,
+    registerForEvents,
     submitStudentMilestonePhoto,
     changePasswordOnWeb,
     logout,
@@ -80,6 +87,15 @@ export const StudentPortal: React.FC = () => {
   const [registeringEventId, setRegisteringEventId] = useState<string | null>(null);
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [registerSuccess, setRegisterSuccess] = useState<string | null>(null);
+
+  // State chọn buổi đăng ký cho sự kiện nhiều buổi (chỉ lưu các buổi chưa đăng ký đang được tick)
+  const [selectedSessionIdsByGroup, setSelectedSessionIdsByGroup] = useState<
+    Record<string, string[]>
+  >({});
+  const [registeringGroupId, setRegisteringGroupId] = useState<string | null>(null);
+  const [groupFeedbackByGroupId, setGroupFeedbackByGroupId] = useState<
+    Record<string, { type: 'success' | 'error'; text: string }>
+  >({});
 
   const [submittingPhoto, setSubmittingPhoto] = useState(false);
 
@@ -203,9 +219,13 @@ export const StudentPortal: React.FC = () => {
     }
   }, [activeTab, hasUnreadNotifications, studentCode]);
 
+  const semesterEvents = useMemo(
+    () => events.filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId),
+    [events, selectedSemesterId]
+  );
+
   const filteredEvents = useMemo(() => {
-    return events
-      .filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId)
+    return semesterEvents
       .filter((e) => {
         const effStatus = getEffectiveEventStatus(e, serverNow);
         if (statusFilter === 'all') return true;
@@ -219,7 +239,30 @@ export const StudentPortal: React.FC = () => {
         const db = toDateObject(b.eventDate)?.getTime() || 0;
         return db - da;
       });
-  }, [events, selectedSemesterId, statusFilter, serverNow]);
+  }, [semesterEvents, statusFilter, serverNow]);
+
+  // Danh sách sự kiện cho khu vực đăng ký (gom các buổi cùng groupId thành 1 thẻ duy nhất)
+  const groupedEventItems = useMemo(() => {
+    return groupEventsByGroupId(semesterEvents, serverNow).filter((item) => {
+      if (statusFilter === 'all') return true;
+      if (statusFilter === 'upcoming') {
+        return item.aggregatedStatus === 'upcoming' || item.aggregatedStatus === 'ongoing';
+      }
+      return item.aggregatedStatus === 'reviewing' || item.aggregatedStatus === 'finalized';
+    });
+  }, [semesterEvents, statusFilter, serverNow]);
+
+  // Các buổi thuộc sự kiện nhiều buổi mà sinh viên đã đăng ký (KHÔNG gom nhóm — tách độc lập để điểm danh)
+  const registeredMultiSessions = useMemo(() => {
+    return filteredEvents
+      .filter((e) => isGroupedEvent(e) && Boolean(myParticipationByEventId[e.id]))
+      .sort((a, b) => {
+        const da = toDateObject(a.eventDate)?.getTime() || 0;
+        const db = toDateObject(b.eventDate)?.getTime() || 0;
+        if (da !== db) return da - db;
+        return (a.sessionOrder || 0) - (b.sessionOrder || 0);
+      });
+  }, [filteredEvents, myParticipationByEventId]);
 
   const totalApprovedPoints = useMemo(
     () =>
@@ -331,6 +374,58 @@ export const StudentPortal: React.FC = () => {
       setRegisterError(formatUserFacingErrorMessage(err));
     } finally {
       setRegisteringEventId(null);
+    }
+  };
+
+  const handleToggleGroupSession = (groupId: string, eventId: string) => {
+    if (myParticipationByEventId[eventId]) return;
+    setGroupFeedbackByGroupId((prev) => {
+      if (!prev[groupId]) return prev;
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+    setSelectedSessionIdsByGroup((prev) => {
+      const current = prev[groupId] || [];
+      const exists = current.includes(eventId);
+      const updated = exists ? current.filter((id) => id !== eventId) : [...current, eventId];
+      return { ...prev, [groupId]: updated };
+    });
+  };
+
+  const handleRegisterGroupSessions = async (groupId: string, sessions: EventDoc[]) => {
+    const selectedIds = (selectedSessionIdsByGroup[groupId] || []).filter(
+      (id) => sessions.some((s) => s.id === id) && !myParticipationByEventId[id]
+    );
+    if (selectedIds.length === 0) return;
+
+    setRegisteringGroupId(groupId);
+    setGroupFeedbackByGroupId((prev) => {
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+
+    try {
+      const { registeredCount } = await registerForEvents(selectedIds);
+      setSelectedSessionIdsByGroup((prev) => ({ ...prev, [groupId]: [] }));
+      setGroupFeedbackByGroupId((prev) => ({
+        ...prev,
+        [groupId]: {
+          type: 'success',
+          text: registeredCount > 0 ? `Đã đăng ký ${registeredCount} buổi` : 'Đã đăng ký',
+        },
+      }));
+    } catch (err: unknown) {
+      setGroupFeedbackByGroupId((prev) => ({
+        ...prev,
+        [groupId]: {
+          type: 'error',
+          text: formatUserFacingErrorMessage(err),
+        },
+      }));
+    } finally {
+      setRegisteringGroupId(null);
     }
   };
 
@@ -497,7 +592,73 @@ export const StudentPortal: React.FC = () => {
 
             </div>
 
-            {filteredEvents.length === 0 ? (
+            {/* Khu vực các buổi đã đăng ký (tách độc lập để Check-in/Check-out & xem điểm) */}
+            {registeredMultiSessions.length > 0 && (
+              <section aria-label="Buổi đã đăng ký" className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-xs font-bold uppercase tracking-wide text-[#9A3412]">
+                    Đã đăng ký ({registeredMultiSessions.length})
+                  </h2>
+                </div>
+                <div className="space-y-2.5">
+                  {registeredMultiSessions.map((evt) => {
+                    const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
+                    const statusMeta = EVENT_STATUS_LABELS[effectiveStatus];
+                    const personalState = renderPersonalParticipationState(evt);
+                    const myPart = myParticipationByEventId[evt.id];
+                    const studentMaxPoints = getEffectiveEventPointsForParticipation(
+                      myPart,
+                      evt.points
+                    );
+
+                    return (
+                      <button
+                        key={`reg_${evt.id}`}
+                        type="button"
+                        onClick={() => {
+                          setRegisterError(null);
+                          setRegisterSuccess(null);
+                          setSelectedEvent(evt);
+                        }}
+                        className="w-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/80 border border-[#FECACA] shadow-xs rounded-2xl p-4 transition-colors cursor-pointer block"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="text-sm font-bold text-[#1C1917] leading-snug">
+                            {evt.title}
+                          </h3>
+                          <span className="tabular-nums text-xs font-bold text-[#15803D] shrink-0">
+                            +{formatPoints(studentMaxPoints)} điểm
+                          </span>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
+                          <span className="font-mono tabular-nums">
+                            {formatDateVN(evt.eventDate, true)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className={`font-semibold ${statusMeta.colorClass}`}>
+                            {statusMeta.text}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 pt-2.5 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-1.5">
+                            {personalState.icon}
+                            <span className={personalState.toneClass}>{personalState.label}</span>
+                          </div>
+                          <span className="text-[#DC2626] flex items-center gap-0.5 font-semibold">
+                            <span>Điểm danh</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {groupedEventItems.length === 0 ? (
               <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-8 text-center">
                 <Calendar className="w-8 h-8 text-[#78716C] mx-auto mb-2" />
                 <p className="text-sm font-semibold text-[#1C1917]">
@@ -506,57 +667,231 @@ export const StudentPortal: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredEvents.map((evt) => {
-                  const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
-                  const statusMeta = EVENT_STATUS_LABELS[effectiveStatus];
-                  const personalState = renderPersonalParticipationState(evt);
-                  const myPart = myParticipationByEventId[evt.id];
-                  const studentMaxPoints = getEffectiveEventPointsForParticipation(
-                    myPart,
-                    evt.points
+                {groupedEventItems.map((item) => {
+                  // Sự kiện 1 buổi giữ nguyên 100% giao diện & luồng cũ
+                  if (!item.isMultiSession || !item.groupId) {
+                    const evt = item.primaryEvent;
+                    const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
+                    const statusMeta = EVENT_STATUS_LABELS[effectiveStatus];
+                    const personalState = renderPersonalParticipationState(evt);
+                    const myPart = myParticipationByEventId[evt.id];
+                    const studentMaxPoints = getEffectiveEventPointsForParticipation(
+                      myPart,
+                      evt.points
+                    );
+
+                    return (
+                      <button
+                        key={evt.id}
+                        type="button"
+                        onClick={() => {
+                          setRegisterError(null);
+                          setRegisterSuccess(null);
+                          setSelectedEvent(evt);
+                        }}
+                        className="w-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/80 border border-[#EFE6E0] shadow-xs rounded-2xl p-4 transition-colors cursor-pointer block"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <h2 className="text-base font-bold text-[#1C1917] leading-snug">
+                            {evt.title}
+                          </h2>
+                          <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
+                            +{formatPoints(studentMaxPoints)} điểm
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
+                          <span className="font-mono tabular-nums">
+                            {formatDateVN(evt.eventDate, true)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className={`font-semibold ${statusMeta.colorClass}`}>
+                            {statusMeta.text}
+                          </span>
+                        </div>
+
+                        <div className="mt-3 pt-3 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-1.5">
+                            {personalState.icon}
+                            <span className={personalState.toneClass}>{personalState.label}</span>
+                          </div>
+                          <span className="text-[#78716C] flex items-center gap-0.5 font-medium">
+                            <span>Chi tiết</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  }
+
+                  // Sự kiện nhiều buổi: gom thành 1 thẻ đăng ký duy nhất
+                  const groupId = item.groupId;
+                  const primaryEvt = item.primaryEvent;
+                  const statusMeta = EVENT_STATUS_LABELS[item.aggregatedStatus];
+                  const regWindow = evaluateEventRegistrationWindow(primaryEvt, serverNow);
+                  const registeredCount = item.sessions.filter(
+                    (s) => Boolean(myParticipationByEventId[s.id])
+                  ).length;
+                  const allRegistered = registeredCount === item.sessions.length;
+                  const selectedIds = (selectedSessionIdsByGroup[groupId] || []).filter(
+                    (id) =>
+                      item.sessions.some((s) => s.id === id) && !myParticipationByEventId[id]
                   );
+                  const isSubmittingGroup = registeringGroupId === groupId;
+                  const feedback = groupFeedbackByGroupId[groupId];
 
                   return (
-                    <button
-                      key={evt.id}
-                      type="button"
-                      onClick={() => {
-                        setRegisterError(null);
-                        setRegisterSuccess(null);
-                        setSelectedEvent(evt);
-                      }}
-                      className="w-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/80 border border-[#EFE6E0] shadow-xs rounded-2xl p-4 transition-colors cursor-pointer block"
+                    <article
+                      key={groupId}
+                      className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-4 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <h2 className="text-base font-bold text-[#1C1917] leading-snug">
-                          {evt.title}
-                        </h2>
-                        <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
-                          +{formatPoints(studentMaxPoints)} điểm
-                        </span>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
-                        <span className="font-mono tabular-nums">
-                          {formatDateVN(evt.eventDate, true)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className={`font-semibold ${statusMeta.colorClass}`}>
-                          {statusMeta.text}
-                        </span>
-                      </div>
-
-                      <div className="mt-3 pt-3 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5">
-                          {personalState.icon}
-                          <span className={personalState.toneClass}>{personalState.label}</span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF7ED] text-[#9A3412] border border-[#FED7AA] text-[11px] font-bold">
+                              <Layers className="w-3 h-3" />
+                              {item.sessions.length} buổi
+                            </span>
+                            <span className={`text-xs font-semibold ${statusMeta.colorClass}`}>
+                              {statusMeta.text}
+                            </span>
+                          </div>
+                          <h2 className="text-base font-bold text-[#1C1917] leading-snug">
+                            {item.displayTitle}
+                          </h2>
                         </div>
-                        <span className="text-[#78716C] flex items-center gap-0.5 font-medium">
-                          <span>Chi tiết</span>
-                          <ChevronRight className="w-4 h-4" />
+                        <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
+                          +{formatPoints(primaryEvt.points)} điểm/buổi
                         </span>
                       </div>
-                    </button>
+
+                      {primaryEvt.description && (
+                        <p className="text-xs text-[#57534E] leading-relaxed line-clamp-2">
+                          {primaryEvt.description}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                        <span
+                          className={
+                            regWindow.isOpen
+                              ? 'text-[#15803D] font-semibold'
+                              : 'text-[#DC2626] font-semibold'
+                          }
+                        >
+                          {regWindow.isOpen ? 'Đang mở đăng ký' : 'Đã đóng đăng ký'}
+                        </span>
+                        {regWindow.detail && (
+                          <>
+                            <span className="text-[#78716C]" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="font-mono text-[11px] text-[#78716C]">
+                              {regWindow.detail}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Danh sách các buổi có checkbox chọn đăng ký */}
+                      <div className="space-y-1.5">
+                        {item.sessions.map((session) => {
+                          const isReg = Boolean(myParticipationByEventId[session.id]);
+                          const isChecked = isReg || selectedIds.includes(session.id);
+                          const isDisabled = isReg || !regWindow.isOpen || isSubmittingGroup;
+                          const sessionLabel = getSessionDisplayLabel(session);
+
+                          return (
+                            <label
+                              key={session.id}
+                              className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                                isReg
+                                  ? 'bg-[#F0FDF4] border-[#BBF7D0] cursor-default'
+                                  : isChecked
+                                  ? 'bg-[#FEF2F2] border-[#FECACA] cursor-pointer'
+                                  : isDisabled
+                                  ? 'bg-[#FAF7F5] border-[#EFE6E0] opacity-70 cursor-not-allowed'
+                                  : 'bg-[#FAF7F5] border-[#EFE6E0] hover:border-[#DC2626]/40 cursor-pointer'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  disabled={isDisabled}
+                                  onChange={() => handleToggleGroupSession(groupId, session.id)}
+                                  aria-label={`Chọn buổi ${sessionLabel} - ${item.displayTitle}`}
+                                  className="w-4 h-4 rounded accent-[#DC2626] shrink-0 disabled:cursor-not-allowed"
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-sm font-semibold text-[#1C1917] truncate">
+                                    {sessionLabel}
+                                  </div>
+                                  <div className="text-[11px] font-mono tabular-nums text-[#78716C]">
+                                    {formatDateVN(session.eventDate, true)}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {isReg && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] text-[11px] font-bold shrink-0">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Đã đăng ký
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      {feedback && (
+                        <div
+                          role={feedback.type === 'error' ? 'alert' : 'status'}
+                          className={`rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-1.5 ${
+                            feedback.type === 'error'
+                              ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626]'
+                              : 'bg-[#DCFCE7] border border-[#BBF7D0] text-[#15803D]'
+                          }`}
+                        >
+                          {feedback.type === 'error' ? (
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{feedback.text}</span>
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-[#EFE6E0] flex items-center justify-between gap-3">
+                        <span className="text-xs text-[#78716C] tabular-nums">
+                          {registeredCount}/{item.sessions.length} buổi đã đăng ký
+                        </span>
+
+                        {allRegistered ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#15803D]">
+                            <CheckCircle2 className="w-4 h-4" />
+                            Đã đăng ký đủ
+                          </span>
+                        ) : regWindow.isOpen ? (
+                          <button
+                            type="button"
+                            disabled={selectedIds.length === 0 || isSubmittingGroup}
+                            onClick={() => handleRegisterGroupSessions(groupId, item.sessions)}
+                            className="min-h-[40px] px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {isSubmittingGroup
+                              ? 'Đang xử lý...'
+                              : registeredCount > 0
+                              ? 'Đăng ký thêm'
+                              : 'Đăng ký'}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-semibold text-[#78716C]">
+                            Đã đóng đăng ký
+                          </span>
+                        )}
+                      </div>
+                    </article>
                   );
                 })}
               </div>

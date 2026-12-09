@@ -4,6 +4,8 @@ import ExcelJS from 'exceljs';
 import {
   buildAttendanceExcelData,
   buildAttendanceWorkbook,
+  buildMultiSessionAttendanceWorkbook,
+  buildMultiSessionRegistrationWorkbook,
   buildRegistrationExcelData,
   buildRegistrationWorkbook,
   getAttendanceExcelFilename,
@@ -378,3 +380,157 @@ test('notificationBannerStack enforces 5s pause/resume remainingMs, newest-on-to
   );
   assert.equal(newer.isRead, false);
 });
+
+test('buildMultiSessionRegistrationWorkbook builds 1 sheet per session with sanitized names and exact headers', async () => {
+  const sessions = [
+    {
+      id: 'evt_m2',
+      title: 'Olympic KMA 2026 - Chiều: 20/12',
+      eventDate: new Date(2026, 11, 20, 14, 0),
+      groupTitle: 'Olympic KMA 2026',
+      sessionLabel: 'Chiều: 20/12',
+      sessionOrder: 2,
+    },
+    {
+      id: 'evt_m1',
+      title: 'Olympic KMA 2026 - Sáng: 20/12',
+      eventDate: new Date(2026, 11, 20, 8, 0),
+      groupTitle: 'Olympic KMA 2026',
+      sessionLabel: 'Sáng: 20/12',
+      sessionOrder: 1,
+    },
+    {
+      id: 'evt_m3',
+      title: 'Olympic KMA 2026 - Chiều: 20/12',
+      eventDate: null as unknown as Date,
+      groupTitle: 'Olympic KMA 2026',
+      sessionLabel: 'Chiều: 20/12',
+      sessionOrder: 3,
+    },
+  ];
+
+  const participations = [
+    makeParticipation({
+      id: 'evt_m1_CT110159',
+      eventId: 'evt_m1',
+      studentCode: 'CT110159',
+      fullName: 'Trần Hoàng Bảo',
+      className: 'CT7A',
+    }),
+    makeParticipation({
+      id: 'evt_m2_AT190204',
+      eventId: 'evt_m2',
+      studentCode: 'AT190204',
+      fullName: 'Lê Thu Hà',
+      className: 'AT19B',
+    }),
+  ];
+
+  const { workbook, sheetNames, totalRows, fileName } = buildMultiSessionRegistrationWorkbook(
+    sessions,
+    participations
+  );
+
+  assert.equal(fileName, 'Danh sách đăng ký sự kiện Olympic KMA 2026.xlsx');
+  assert.equal(totalRows, 2);
+  assert.deepEqual(sheetNames, ['Sáng- 20-12', 'Chiều- 20-12', 'Chiều- 20-12 (2)']);
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const loaded = new ExcelJS.Workbook();
+  await loaded.xlsx.load(buffer);
+
+  assert.equal(loaded.worksheets.length, 3);
+  const ws1 = loaded.getWorksheet('Sáng- 20-12');
+  const ws2 = loaded.getWorksheet('Chiều- 20-12');
+  const ws3 = loaded.getWorksheet('Chiều- 20-12 (2)');
+  assert.ok(ws1 && ws2 && ws3);
+
+  assert.equal(ws1.getCell('A6').value, 'DANH SÁCH SINH VIÊN ĐĂNG KÝ THAM GIA');
+  assert.equal(ws1.getCell('A7').value, 'Olympic KMA 2026 - Sáng: 20/12 (ngày 20/12/2026)');
+  assert.equal(ws1.getRow(10).getCell(2).value, 'CT110159');
+  assert.equal(ws1.rowCount, 10);
+
+  assert.equal(ws2.getCell('A7').value, 'Olympic KMA 2026 - Chiều: 20/12 (ngày 20/12/2026)');
+  assert.equal(ws2.getRow(10).getCell(2).value, 'AT190204');
+  assert.equal(ws2.rowCount, 10);
+
+  // Missing valid date omits "(ngày ...)"
+  assert.equal(ws3.getCell('A7').value, 'Olympic KMA 2026 - Chiều: 20/12');
+  assert.equal(ws3.rowCount, 9);
+});
+
+test('buildMultiSessionAttendanceWorkbook builds 1 sheet per session with 6 columns and 3-group sorting', async () => {
+  const sessions = [
+    {
+      id: 'evt_a1',
+      title: 'Tuần lễ Tin học - Sáng ngày 1',
+      eventDate: new Date(2026, 11, 21, 8, 0),
+      points: 2,
+      groupTitle: 'Tuần lễ Tin học',
+      sessionLabel: 'Sáng ngày 1',
+      sessionOrder: 1,
+    },
+    {
+      id: 'evt_a2',
+      title: 'Tuần lễ Tin học - Chiều ngày 1',
+      eventDate: new Date(2026, 11, 21, 14, 0),
+      points: 2,
+      groupTitle: 'Tuần lễ Tin học',
+      sessionLabel: 'Chiều ngày 1',
+      sessionOrder: 2,
+    },
+  ];
+
+  const participations = [
+    makeParticipation({
+      id: 'evt_a1_AT190204',
+      eventId: 'evt_a1',
+      studentCode: 'AT190204',
+      fullName: 'Lê Thu Hà',
+      className: 'AT19B',
+      status: 'approved',
+      checkInStatus: 'approved',
+      checkOutStatus: 'approved',
+      attendanceLevel: 'full',
+    }),
+    makeParticipation({
+      id: 'evt_a2_DT060118',
+      eventId: 'evt_a2',
+      studentCode: 'DT060118',
+      fullName: 'Vũ Ngọc Ánh',
+      className: 'DT6A',
+      status: 'pending_review',
+      checkInStatus: 'pending_review',
+    }),
+  ];
+
+  assert.equal(hasPendingParticipation(participations), true);
+
+  const { workbook, sheetNames, totalRows, fileName } = buildMultiSessionAttendanceWorkbook(
+    sessions,
+    participations
+  );
+
+  assert.equal(fileName, 'Danh sách tham gia sự kiện Tuần lễ Tin học.xlsx');
+  assert.deepEqual(sheetNames, ['Sáng ngày 1', 'Chiều ngày 1']);
+  assert.equal(totalRows, 2);
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const loaded = new ExcelJS.Workbook();
+  await loaded.xlsx.load(buffer);
+
+  const ws1 = loaded.getWorksheet('Sáng ngày 1');
+  const ws2 = loaded.getWorksheet('Chiều ngày 1');
+  assert.ok(ws1 && ws2);
+
+  assert.equal(ws1.getCell('A6').value, 'DANH SÁCH THAM GIA SỰ KIỆN "TUẦN LỄ TIN HỌC"');
+  assert.equal(ws1.getCell('A7').value, '(Sáng ngày 1 - Ngày 21/12/2026)');
+  assert.equal(ws1.getRow(10).getCell(5).value, 'X');
+  assert.equal(ws1.getRow(10).getCell(6).value, '');
+
+  assert.equal(ws2.getCell('A6').value, 'DANH SÁCH THAM GIA SỰ KIỆN "TUẦN LỄ TIN HỌC"');
+  assert.equal(ws2.getCell('A7').value, '(Chiều ngày 1 - Ngày 21/12/2026)');
+  assert.equal(ws2.getRow(10).getCell(5).value, '');
+  assert.equal(ws2.getRow(10).getCell(6).value, 'Đang chờ duyệt');
+});
+

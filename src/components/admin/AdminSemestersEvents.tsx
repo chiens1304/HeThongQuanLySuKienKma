@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Edit3,
+  Layers,
   Lock,
   Plus,
   Trash2,
@@ -22,6 +23,10 @@ import {
   toDateObject,
   toDatetimeLocalInputString,
 } from '../../utils/logic';
+import {
+  GroupedEventListItem,
+  groupEventsByGroupId,
+} from '../../utils/multiSessionEvents';
 import { useServerClock } from '../../utils/serverClock';
 import { AdminEventRosterPage } from './AdminEventRosterPage';
 
@@ -31,6 +36,12 @@ const STATUS_NAMES: Record<EventStatus, { label: string; tone: string }> = {
   reviewing: { label: 'Đang đối soát', tone: 'text-amber-700 font-semibold' },
   finalized: { label: 'Đã chốt danh sách', tone: 'text-slate-600 font-semibold' },
 };
+
+interface SessionDraftRow {
+  key: string;
+  sessionLabel: string;
+  eventDateStr: string;
+}
 
 export const AdminSemestersEvents: React.FC = () => {
   const {
@@ -42,8 +53,11 @@ export const AdminSemestersEvents: React.FC = () => {
     createSemester,
     setCurrentSemester,
     createEvent,
+    createMultiSessionEvent,
     updateEvent,
+    updateEventGroupShared,
     deleteEvent,
+    deleteEventGroup,
     finalizeEvent,
   } = useApp();
   const serverNow = useServerClock();
@@ -57,9 +71,11 @@ export const AdminSemestersEvents: React.FC = () => {
   const [newSemesterIsCurrent, setNewSemesterIsCurrent] = useState(true);
   const [semesterError, setSemesterError] = useState<string | null>(null);
 
-  // State thêm/sửa sự kiện
+  // State thêm/sửa sự kiện (1 buổi hoặc nhiều buổi)
   const [editingEvent, setEditingEvent] = useState<EventDoc | null>(null);
+  const [editingGroup, setEditingGroup] = useState<GroupedEventListItem | null>(null);
   const [showEventModal, setShowEventModal] = useState(false);
+  const [createMode, setCreateMode] = useState<'single' | 'multi'>('single');
   const [eventTitle, setEventTitle] = useState('');
   const [eventSemesterId, setEventSemesterId] = useState('');
   const [eventDateStr, setEventDateStr] = useState('');
@@ -69,13 +85,15 @@ export const AdminSemestersEvents: React.FC = () => {
   const [isRegistrationOpen, setIsRegistrationOpen] = useState<boolean>(true);
   const [regStartStr, setRegStartStr] = useState<string>('');
   const [regEndStr, setRegEndStr] = useState<string>('');
+  const [sessionDrafts, setSessionDrafts] = useState<SessionDraftRow[]>([]);
   const [eventError, setEventError] = useState<string | null>(null);
+  const [savingEvent, setSavingEvent] = useState<boolean>(false);
   const [confirmPointsChangeNeeded, setConfirmPointsChangeNeeded] = useState(false);
 
-  // Hộp thoại xác nhận xóa sự kiện
-  const [eventToDelete, setEventToDelete] = useState<EventDoc | null>(null);
+  // Hộp thoại xác nhận xóa sự kiện (1 buổi hoặc cả nhóm)
+  const [itemToDelete, setItemToDelete] = useState<GroupedEventListItem | null>(null);
 
-  // Hộp thoại xác nhận chốt danh sách tham gia
+  // Hộp thoại xác nhận chốt danh sách tham gia (sự kiện 1 buổi)
   const [eventToFinalize, setEventToFinalize] = useState<EventDoc | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
@@ -103,14 +121,13 @@ export const AdminSemestersEvents: React.FC = () => {
   }, [participations]);
 
   const filteredEvents = useMemo(() => {
-    return events
-      .filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId)
-      .sort((a, b) => {
-        const da = toDateObject(a.eventDate)?.getTime() || 0;
-        const db = toDateObject(b.eventDate)?.getTime() || 0;
-        return db - da;
-      });
+    return events.filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId);
   }, [events, selectedSemesterId]);
+
+  const groupedEvents = useMemo(
+    () => groupEventsByGroupId(filteredEvents, serverNow),
+    [filteredEvents, serverNow]
+  );
 
   // Nếu đang mở trang toàn màn hình "Quản lý danh sách", hiển thị trực tiếp trang đó
   if (rosterEventId) {
@@ -122,13 +139,35 @@ export const AdminSemestersEvents: React.FC = () => {
     );
   }
 
+  const buildDefaultSessionDrafts = (baseDate: Date): SessionDraftRow[] => {
+    const morning = new Date(baseDate.getTime());
+    morning.setHours(8, 0, 0, 0);
+    const afternoon = new Date(baseDate.getTime());
+    afternoon.setHours(14, 0, 0, 0);
+    return [
+      {
+        key: `s_${Date.now()}_1`,
+        sessionLabel: 'Sáng ngày 1',
+        eventDateStr: toDatetimeLocalInputString(morning),
+      },
+      {
+        key: `s_${Date.now()}_2`,
+        sessionLabel: 'Chiều ngày 1',
+        eventDateStr: toDatetimeLocalInputString(afternoon),
+      },
+    ];
+  };
+
   const openCreateEventModal = () => {
     setEditingEvent(null);
+    setEditingGroup(null);
+    setCreateMode('single');
     setEventTitle('');
     setEventSemesterId(selectedSemesterId || semesters[0]?.id || '');
     const tomorrow = new Date(serverNow.getTime() + 24 * 60 * 60 * 1000);
     tomorrow.setHours(8, 0, 0, 0);
     setEventDateStr(toDatetimeLocalInputString(tomorrow));
+    setSessionDrafts(buildDefaultSessionDrafts(tomorrow));
     setEventPoints('5');
     setEventStatus('upcoming');
     setEventDescription('');
@@ -142,14 +181,11 @@ export const AdminSemestersEvents: React.FC = () => {
     setShowEventModal(true);
   };
 
-  const openEditEventModal = (evt: EventDoc) => {
-    setEditingEvent(evt);
-    setEventTitle(evt.title);
-    setEventSemesterId(evt.semesterId);
+  const openEditItemModal = (item: GroupedEventListItem) => {
+    const evt = item.primaryEvent;
     const d = toDateObject(evt.eventDate) || serverNow;
-    setEventDateStr(toDatetimeLocalInputString(d));
+    setEventSemesterId(evt.semesterId);
     setEventPoints(String(evt.points));
-    setEventStatus(getEffectiveEventStatus(evt, serverNow));
     setEventDescription(evt.description);
     setIsRegistrationOpen(
       evt.isRegistrationOpen !== undefined ? evt.isRegistrationOpen : true
@@ -162,24 +198,78 @@ export const AdminSemestersEvents: React.FC = () => {
     );
     setEventError(null);
     setConfirmPointsChangeNeeded(false);
+
+    if (item.isMultiSession && item.groupId) {
+      setEditingGroup(item);
+      setEditingEvent(null);
+      setEventTitle(item.displayTitle);
+    } else {
+      setEditingGroup(null);
+      setEditingEvent(evt);
+      setEventTitle(evt.title);
+      setEventDateStr(toDatetimeLocalInputString(d));
+      setEventStatus(getEffectiveEventStatus(evt, serverNow));
+    }
+
     setShowEventModal(true);
+  };
+
+  const handleAddSessionDraft = () => {
+    const last = sessionDrafts[sessionDrafts.length - 1];
+    const lastDate = last?.eventDateStr ? new Date(last.eventDateStr) : null;
+    const nextDate =
+      lastDate && !Number.isNaN(lastDate.getTime())
+        ? new Date(lastDate.getTime() + 24 * 60 * 60 * 1000)
+        : new Date(serverNow.getTime() + 48 * 60 * 60 * 1000);
+    const nextIndex = sessionDrafts.length + 1;
+    setSessionDrafts((prev) => [
+      ...prev,
+      {
+        key: `s_${Date.now()}_${nextIndex}`,
+        sessionLabel: `Buổi ${nextIndex}`,
+        eventDateStr: toDatetimeLocalInputString(nextDate),
+      },
+    ]);
+  };
+
+  const handleRemoveSessionDraft = (key: string) => {
+    if (sessionDrafts.length <= 2) return;
+    setSessionDrafts((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const handleUpdateSessionDraft = (
+    key: string,
+    field: 'sessionLabel' | 'eventDateStr',
+    value: string
+  ) => {
+    setSessionDrafts((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, [field]: value } : item))
+    );
   };
 
   const handleSaveSemester = async (e: React.FormEvent) => {
     e.preventDefault();
     setSemesterError(null);
     if (!newSemesterName.trim()) {
-      setSemesterError('Vui lòng nhập tên học kỳ (ví dụ: Học kỳ 2 - Năm học 2026-2027).');
+      setSemesterError('Vui lòng nhập tên học kỳ.');
       return;
     }
     try {
       await createSemester(newSemesterName, newSemesterIsCurrent);
       setNewSemesterName('');
       setShowSemesterModal(false);
-      setFeedbackBanner(`Đã tạo học kỳ "${newSemesterName.trim()}" thành công.`);
+      setFeedbackBanner(`Đã tạo học kỳ "${newSemesterName.trim()}".`);
     } catch (err: unknown) {
       setSemesterError(err instanceof Error ? err.message : 'Lỗi khi tạo học kỳ.');
     }
+  };
+
+  const getGroupTotalRecords = (item: GroupedEventListItem): number => {
+    return item.sessions.reduce((sum, s) => sum + (totalRecordCountByEventId[s.id] || 0), 0);
+  };
+
+  const getGroupApprovedRecords = (item: GroupedEventListItem): number => {
+    return item.sessions.reduce((sum, s) => sum + (approvedCountByEventId[s.id] || 0), 0);
   };
 
   const handleSaveEvent = async (e: React.FormEvent) => {
@@ -191,25 +281,119 @@ export const AdminSemestersEvents: React.FC = () => {
       return;
     }
     if (!eventSemesterId) {
-      setEventError('Vui lòng chọn học kỳ cho sự kiện.');
+      setEventError('Vui lòng chọn học kỳ.');
       return;
     }
+
+    const numericPts = cleanDecimalPoints(eventPoints);
+    if (numericPts < 0 || numericPts > 1000) {
+      setEventError('Điểm rèn luyện phải từ 0 đến 1000.');
+      return;
+    }
+
+    const parsedRegStart = regStartStr.trim() ? new Date(regStartStr) : null;
+    const parsedRegEnd = regEndStr.trim() ? new Date(regEndStr) : null;
+    if (
+      parsedRegStart &&
+      parsedRegEnd &&
+      !Number.isNaN(parsedRegStart.getTime()) &&
+      !Number.isNaN(parsedRegEnd.getTime()) &&
+      parsedRegEnd.getTime() <= parsedRegStart.getTime()
+    ) {
+      setEventError('Hạn đóng đăng ký phải sau thời gian mở đăng ký.');
+      return;
+    }
+
+    // Chế độ sửa thông tin chung của sự kiện nhiều buổi
+    if (editingGroup && editingGroup.groupId) {
+      const groupRecordCount = getGroupTotalRecords(editingGroup);
+      if (
+        numericPts !== cleanDecimalPoints(editingGroup.primaryEvent.points) &&
+        groupRecordCount > 0 &&
+        !confirmPointsChangeNeeded
+      ) {
+        setConfirmPointsChangeNeeded(true);
+        return;
+      }
+
+      setSavingEvent(true);
+      try {
+        await updateEventGroupShared(editingGroup.groupId, {
+          groupTitle: eventTitle,
+          semesterId: eventSemesterId,
+          points: numericPts,
+          description: eventDescription,
+          isRegistrationOpen,
+          registrationStartAt: parsedRegStart,
+          registrationEndAt: parsedRegEnd,
+        });
+        setFeedbackBanner(
+          `Đã cập nhật đồng bộ ${editingGroup.sessions.length} buổi của "${eventTitle.trim()}".`
+        );
+        setShowEventModal(false);
+        setConfirmPointsChangeNeeded(false);
+      } catch (err: unknown) {
+        setEventError(err instanceof Error ? err.message : 'Không thể lưu sự kiện.');
+      } finally {
+        setSavingEvent(false);
+      }
+      return;
+    }
+
+    // Chế độ tạo mới sự kiện nhiều buổi
+    if (!editingEvent && createMode === 'multi') {
+      if (sessionDrafts.length < 2) {
+        setEventError('Cần tối thiểu 2 buổi.');
+        return;
+      }
+      const parsedSessions: Array<{ sessionLabel: string; eventDate: Date }> = [];
+      for (let i = 0; i < sessionDrafts.length; i++) {
+        const row = sessionDrafts[i];
+        const cleanLabel = row.sessionLabel.trim();
+        if (!cleanLabel) {
+          setEventError(`Vui lòng nhập tên buổi #${i + 1}.`);
+          return;
+        }
+        const d = new Date(row.eventDateStr);
+        if (Number.isNaN(d.getTime())) {
+          setEventError(`Ngày diễn ra của "${cleanLabel}" không hợp lệ.`);
+          return;
+        }
+        parsedSessions.push({ sessionLabel: cleanLabel, eventDate: d });
+      }
+
+      setSavingEvent(true);
+      try {
+        await createMultiSessionEvent({
+          groupTitle: eventTitle,
+          semesterId: eventSemesterId,
+          points: numericPts,
+          description: eventDescription,
+          isRegistrationOpen,
+          registrationStartAt: parsedRegStart,
+          registrationEndAt: parsedRegEnd,
+          sessions: parsedSessions,
+        });
+        setFeedbackBanner(
+          `Đã tạo sự kiện "${eventTitle.trim()}" (${parsedSessions.length} buổi).`
+        );
+        setShowEventModal(false);
+        setConfirmPointsChangeNeeded(false);
+      } catch (err: unknown) {
+        setEventError(err instanceof Error ? err.message : 'Không thể tạo sự kiện nhiều buổi.');
+      } finally {
+        setSavingEvent(false);
+      }
+      return;
+    }
+
+    // Chế độ tạo mới hoặc sửa sự kiện 1 buổi
     const parsedDate = new Date(eventDateStr);
     if (Number.isNaN(parsedDate.getTime())) {
       setEventError('Ngày giờ tổ chức không hợp lệ.');
       return;
     }
 
-    const numericPts = cleanDecimalPoints(eventPoints);
-    if (numericPts < 0 || numericPts > 1000) {
-      setEventError('Điểm rèn luyện phải nằm trong khoảng từ 0 đến 1000.');
-      return;
-    }
-
-    const parsedRegStart = regStartStr.trim() ? new Date(regStartStr) : null;
-    const parsedRegEnd = regEndStr.trim() ? new Date(regEndStr) : null;
-
-    // Nếu sửa điểm của sự kiện đã có dữ liệu tham gia, bắt buộc yêu cầu xác nhận
     if (
       editingEvent &&
       numericPts !== cleanDecimalPoints(editingEvent.points) &&
@@ -220,6 +404,7 @@ export const AdminSemestersEvents: React.FC = () => {
       return;
     }
 
+    setSavingEvent(true);
     try {
       if (editingEvent) {
         await updateEvent(editingEvent.id, {
@@ -254,15 +439,24 @@ export const AdminSemestersEvents: React.FC = () => {
       setConfirmPointsChangeNeeded(false);
     } catch (err: unknown) {
       setEventError(err instanceof Error ? err.message : 'Không thể lưu sự kiện.');
+    } finally {
+      setSavingEvent(false);
     }
   };
 
-  const handleConfirmDeleteEvent = async () => {
-    if (!eventToDelete) return;
-    const title = eventToDelete.title;
-    await deleteEvent(eventToDelete.id);
-    setEventToDelete(null);
-    setFeedbackBanner(`Đã xóa sự kiện "${title}" và dữ liệu tham gia liên quan.`);
+  const handleConfirmDeleteItem = async () => {
+    if (!itemToDelete) return;
+    const title = itemToDelete.displayTitle;
+    if (itemToDelete.isMultiSession && itemToDelete.groupId) {
+      const count = itemToDelete.sessions.length;
+      await deleteEventGroup(itemToDelete.groupId);
+      setItemToDelete(null);
+      setFeedbackBanner(`Đã xóa "${title}" (${count} buổi).`);
+      return;
+    }
+    await deleteEvent(itemToDelete.primaryEvent.id);
+    setItemToDelete(null);
+    setFeedbackBanner(`Đã xóa sự kiện "${title}".`);
   };
 
   const handleConfirmFinalizeEvent = async () => {
@@ -270,12 +464,28 @@ export const AdminSemestersEvents: React.FC = () => {
     const title = eventToFinalize.title;
     await finalizeEvent(eventToFinalize.id);
     setEventToFinalize(null);
-    setFeedbackBanner(
-      `Đã chốt danh sách tham gia cho sự kiện "${title}". Thời hạn lưu trữ ảnh minh chứng là 7 ngày.`
-    );
+    setFeedbackBanner(`Đã chốt danh sách "${title}".`);
   };
 
   const activeSemester = semesters.find((s) => s.id === selectedSemesterId);
+
+  const formatGroupDateDisplay = (item: GroupedEventListItem): string => {
+    if (!item.isMultiSession) {
+      return formatDateVN(item.primaryEvent.eventDate, true);
+    }
+    const firstDate = formatDateVN(item.sessions[0].eventDate, false);
+    const lastDate = formatDateVN(item.sessions[item.sessions.length - 1].eventDate, false);
+    return firstDate === lastDate ? firstDate : `${firstDate} – ${lastDate}`;
+  };
+
+  const editingTargetRecordCount = editingGroup
+    ? getGroupTotalRecords(editingGroup)
+    : editingEvent
+    ? totalRecordCountByEventId[editingEvent.id] || 0
+    : 0;
+  const editingOriginalPoints = editingGroup
+    ? editingGroup.primaryEvent.points
+    : editingEvent?.points ?? 0;
 
   return (
     <div className="space-y-6 text-[#1C1917]">
@@ -359,7 +569,7 @@ export const AdminSemestersEvents: React.FC = () => {
         </div>
       )}
 
-      {/* Bảng danh sách sự kiện theo học kỳ (PHẦN 2.2: cột Thao tác quản trị chỉ còn đúng 4 nút gọn gàng) */}
+      {/* Bảng danh sách sự kiện theo học kỳ (sự kiện nhiều buổi được gom thành 1 hàng) */}
       <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl shadow-xs overflow-hidden">
         <div className="px-5 py-4 border-b border-[#EFE6E0] flex items-center justify-between">
           <div>
@@ -368,11 +578,11 @@ export const AdminSemestersEvents: React.FC = () => {
             </h2>
           </div>
           <span className="text-xs font-mono tabular-nums text-[#78716C]">
-            {filteredEvents.length} sự kiện
+            {groupedEvents.length} sự kiện
           </span>
         </div>
 
-        {filteredEvents.length === 0 ? (
+        {groupedEvents.length === 0 ? (
           <div className="p-10 text-center">
             <p className="text-sm font-semibold text-[#1C1917] mb-4">
               Chưa có sự kiện nào trong học kỳ này
@@ -400,27 +610,43 @@ export const AdminSemestersEvents: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE6E0] text-sm">
-                {filteredEvents.map((evt) => {
-                  const approvedCount = approvedCountByEventId[evt.id] || 0;
-                  const totalCount = totalRecordCountByEventId[evt.id] || 0;
-                  const effectiveStatus = getEffectiveEventStatus(evt, serverNow);
-                  const statusMeta = STATUS_NAMES[effectiveStatus];
+                {groupedEvents.map((item) => {
+                  const evt = item.primaryEvent;
+                  const approvedCount = getGroupApprovedRecords(item);
+                  const totalCount = getGroupTotalRecords(item);
+                  const statusMeta = STATUS_NAMES[item.aggregatedStatus];
+                  const finalizedSessionsCount = item.sessions.filter(
+                    (s) => s.status === 'finalized'
+                  ).length;
 
                   return (
-                    <tr key={evt.id} className="hover:bg-[#FAF7F5]/70 transition-colors">
+                    <tr key={item.key} className="hover:bg-[#FAF7F5]/70 transition-colors">
                       <td className="py-3.5 px-4 max-w-md">
-                        <div className="font-semibold text-[#1C1917] leading-snug">
-                          {evt.title}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#1C1917] leading-snug">
+                            {item.displayTitle}
+                          </span>
+                          {item.isMultiSession && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-md bg-[#FFF7ED] text-[#9A3412] border border-[#FED7AA] whitespace-nowrap">
+                              <Layers className="w-3 h-3" />
+                              <span>{item.sessions.length} buổi</span>
+                            </span>
+                          )}
                         </div>
-                        {evt.finalizedAt && (
+                        {!item.isMultiSession && evt.finalizedAt && (
                           <div className="text-[11px] text-[#78716C] font-mono tabular-nums mt-0.5">
                             Đã chốt: {formatDateVN(evt.finalizedAt, true)} · Hạn ảnh:{' '}
                             {formatDateVN(evt.imagesExpireAt)}
                           </div>
                         )}
+                        {item.isMultiSession && finalizedSessionsCount > 0 && (
+                          <div className="text-[11px] text-[#78716C] font-mono tabular-nums mt-0.5">
+                            Đã chốt {finalizedSessionsCount}/{item.sessions.length} buổi
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-[#78716C] whitespace-nowrap">
-                        {formatDateVN(evt.eventDate, true)}
+                        {formatGroupDateDisplay(item)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-[#15803D] whitespace-nowrap">
                         +{formatPoints(evt.points)} điểm
@@ -429,52 +655,50 @@ export const AdminSemestersEvents: React.FC = () => {
                         <span className={statusMeta.tone}>{statusMeta.label}</span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-[#1C1917] whitespace-nowrap">
-                        {approvedCount} / {totalCount} SV
+                        {approvedCount} / {totalCount} {item.isMultiSession ? 'lượt' : 'SV'}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {/* Nút 1: Quản lý danh sách (Primary #DC2626) */}
                           <button
                             type="button"
                             onClick={() => setRosterEventId(evt.id)}
-                            title="Mở trang toàn màn hình Quản lý danh sách đăng kí & Check in/out"
+                            title="Mở trang Quản lý danh sách"
                             className="h-8 px-3 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <ClipboardList className="w-3.5 h-3.5" />
                             <span>Quản lý danh sách</span>
                           </button>
 
-                          {/* Nút 2: Chốt danh sách */}
-                          <button
-                            type="button"
-                            disabled={evt.status === 'finalized'}
-                            onClick={() => setEventToFinalize(evt)}
-                            className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
-                              evt.status === 'finalized'
-                                ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
-                                : 'text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] cursor-pointer'
-                            }`}
-                          >
-                            <Lock className="w-3.5 h-3.5" />
-                            <span>Chốt danh sách</span>
-                          </button>
+                          {!item.isMultiSession && (
+                            <button
+                              type="button"
+                              disabled={evt.status === 'finalized'}
+                              onClick={() => setEventToFinalize(evt)}
+                              className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
+                                evt.status === 'finalized'
+                                  ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
+                                  : 'text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] cursor-pointer'
+                              }`}
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Chốt danh sách</span>
+                            </button>
+                          )}
 
-                          {/* Nút 3: Icon Sửa (Secondary Soft) */}
                           <button
                             type="button"
-                            onClick={() => openEditEventModal(evt)}
-                            aria-label={`Sửa sự kiện ${evt.title}`}
-                            title="Chỉnh sửa sự kiện"
+                            onClick={() => openEditItemModal(item)}
+                            aria-label={`Sửa sự kiện ${item.displayTitle}`}
+                            title={item.isMultiSession ? 'Sửa thông tin chung' : 'Chỉnh sửa sự kiện'}
                             className="h-8 w-8 text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
 
-                          {/* Nút 4: Icon Xóa (Warning Soft) */}
                           <button
                             type="button"
-                            onClick={() => setEventToDelete(evt)}
-                            aria-label={`Xóa sự kiện ${evt.title}`}
+                            onClick={() => setItemToDelete(item)}
+                            aria-label={`Xóa sự kiện ${item.displayTitle}`}
                             title="Xóa sự kiện"
                             className="h-8 w-8 text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
                           >
@@ -547,7 +771,7 @@ export const AdminSemestersEvents: React.FC = () => {
                   onChange={(e) => setNewSemesterIsCurrent(e.target.checked)}
                   className="w-4 h-4 rounded border-[#E7E5E4] text-[#DC2626] focus:ring-[#FEE2E2]"
                 />
-                <span>Đặt làm học kỳ hiện tại mặc định cho toàn hệ thống</span>
+                <span>Đặt làm học kỳ hiện tại</span>
               </label>
 
               <div className="flex items-center justify-end gap-2 pt-2">
@@ -578,10 +802,14 @@ export const AdminSemestersEvents: React.FC = () => {
           aria-labelledby="modal-event-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-[#FFFFFF] w-full max-w-lg rounded-2xl border border-[#EFE6E0] p-6 shadow-lg max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#FFFFFF] w-full max-w-xl rounded-2xl border border-[#EFE6E0] p-6 shadow-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 id="modal-event-title" className="text-base font-bold text-[#1C1917]">
-                {editingEvent ? 'Chỉnh sửa sự kiện' : 'Tạo sự kiện rèn luyện mới'}
+                {editingGroup
+                  ? `Sửa sự kiện (${editingGroup.sessions.length} buổi)`
+                  : editingEvent
+                  ? 'Chỉnh sửa sự kiện'
+                  : 'Tạo sự kiện mới'}
               </h3>
               <button
                 type="button"
@@ -593,29 +821,65 @@ export const AdminSemestersEvents: React.FC = () => {
               </button>
             </div>
 
+            {/* Chọn chế độ 1 buổi / Nhiều buổi khi tạo mới */}
+            {!editingEvent && !editingGroup && (
+              <div
+                role="group"
+                aria-label="Loại sự kiện"
+                className="grid grid-cols-2 gap-1.5 p-1 bg-[#F5EFEA] border border-[#EFE6E0] rounded-xl mb-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('single');
+                    setEventError(null);
+                  }}
+                  className={`h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    createMode === 'single'
+                      ? 'bg-[#DC2626] text-white shadow-xs'
+                      : 'text-[#57534E] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
+                  }`}
+                >
+                  1 buổi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('multi');
+                    setEventError(null);
+                  }}
+                  className={`h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    createMode === 'multi'
+                      ? 'bg-[#DC2626] text-white shadow-xs'
+                      : 'text-[#57534E] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
+                  }`}
+                >
+                  Nhiều buổi
+                </button>
+              </div>
+            )}
+
             {eventError && (
               <div className="mb-4 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs">
                 {eventError}
               </div>
             )}
 
-            {confirmPointsChangeNeeded && editingEvent && (
+            {confirmPointsChangeNeeded && (editingEvent || editingGroup) && (
               <div
                 role="alert"
                 className="mb-4 bg-[#FEF3C7] border border-[#FDE68A] rounded-xl p-4 space-y-2"
               >
                 <div className="flex items-center gap-2 text-[#B45309] text-xs font-bold">
                   <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0" />
-                  <span>Xác nhận thay đổi điểm sự kiện đã có dữ liệu tham gia</span>
+                  <span>Xác nhận đổi điểm rèn luyện</span>
                 </div>
                 <p className="text-xs text-[#B45309] leading-relaxed">
-                  Sự kiện này hiện đã có{' '}
-                  <strong className="font-mono">
-                    {totalRecordCountByEventId[editingEvent.id] || 0}
-                  </strong>{' '}
-                  bản ghi sinh viên tham gia. Việc đổi điểm từ{' '}
-                  <strong className="font-mono">+{formatPoints(editingEvent.points)}</strong> sang{' '}
-                  <strong className="font-mono">+{formatPoints(eventPoints)}</strong> sẽ thay đổi tổng điểm rèn luyện học kỳ của các sinh viên này. Bấm "Xác nhận lưu thay đổi điểm" lần nữa để tiếp tục.
+                  Đã có <strong className="font-mono">{editingTargetRecordCount}</strong> lượt tham
+                  gia. Đổi từ{' '}
+                  <strong className="font-mono">+{formatPoints(editingOriginalPoints)}</strong> sang{' '}
+                  <strong className="font-mono">+{formatPoints(eventPoints)}</strong> điểm. Bấm xác
+                  nhận lần nữa để lưu.
                 </p>
               </div>
             )}
@@ -664,42 +928,6 @@ export const AdminSemestersEvents: React.FC = () => {
 
                 <div>
                   <label
-                    htmlFor="event-date-input"
-                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
-                  >
-                    Thời gian tổ chức <span className="text-[#DC2626]">*</span>
-                  </label>
-                  <input
-                    id="event-date-input"
-                    type="datetime-local"
-                    required
-                    value={eventDateStr}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setEventDateStr(val);
-                      if (!editingEvent && val) {
-                        const d = new Date(val);
-                        if (!Number.isNaN(d.getTime())) {
-                          const defaultEnd = computeDefaultRegistrationEndAt(d);
-                          const now = new Date();
-                          const safeEnd =
-                            defaultEnd.getTime() > now.getTime()
-                              ? defaultEnd
-                              : d.getTime() > now.getTime()
-                              ? d
-                              : new Date(now.getTime() + 12 * 60 * 60 * 1000);
-                          setRegEndStr(toDatetimeLocalInputString(safeEnd));
-                        }
-                      }
-                    }}
-                    className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label
                     htmlFor="event-points-input"
                     className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                   >
@@ -720,34 +948,149 @@ export const AdminSemestersEvents: React.FC = () => {
                     className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                   />
                 </div>
-
-                <div>
-                  <label
-                    htmlFor="event-status-input"
-                    className="block text-xs font-semibold text-[#1C1917] mb-1.5"
-                  >
-                    Trạng thái sự kiện
-                  </label>
-                  <select
-                    id="event-status-input"
-                    value={eventStatus}
-                    onChange={(e) => setEventStatus(e.target.value as EventStatus)}
-                    className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
-                  >
-                    <option value="upcoming">Sắp diễn ra</option>
-                    <option value="ongoing">Đang diễn ra</option>
-                    <option value="reviewing">Đang đối soát</option>
-                    <option value="finalized">Đã chốt danh sách</option>
-                  </select>
-                </div>
               </div>
+
+              {/* Thời gian & Trạng thái riêng cho chế độ 1 buổi */}
+              {!editingGroup && (editingEvent || createMode === 'single') && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="event-date-input"
+                      className="block text-xs font-semibold text-[#1C1917] mb-1.5"
+                    >
+                      Thời gian tổ chức <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <input
+                      id="event-date-input"
+                      type="datetime-local"
+                      required
+                      value={eventDateStr}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEventDateStr(val);
+                        if (!editingEvent && val) {
+                          const d = new Date(val);
+                          if (!Number.isNaN(d.getTime())) {
+                            const defaultEnd = computeDefaultRegistrationEndAt(d);
+                            const now = new Date();
+                            const safeEnd =
+                              defaultEnd.getTime() > now.getTime()
+                                ? defaultEnd
+                                : d.getTime() > now.getTime()
+                                ? d
+                                : new Date(now.getTime() + 12 * 60 * 60 * 1000);
+                            setRegEndStr(toDatetimeLocalInputString(safeEnd));
+                          }
+                        }
+                      }}
+                      className="w-full h-10 px-3 text-sm font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="event-status-input"
+                      className="block text-xs font-semibold text-[#1C1917] mb-1.5"
+                    >
+                      Trạng thái
+                    </label>
+                    <select
+                      id="event-status-input"
+                      value={eventStatus}
+                      onChange={(e) => setEventStatus(e.target.value as EventStatus)}
+                      className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                    >
+                      <option value="upcoming">Sắp diễn ra</option>
+                      <option value="ongoing">Đang diễn ra</option>
+                      <option value="reviewing">Đang đối soát</option>
+                      <option value="finalized">Đã chốt danh sách</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Danh sách buổi cho chế độ Tạo mới nhiều buổi */}
+              {!editingEvent && !editingGroup && createMode === 'multi' && (
+                <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#1C1917]">
+                      Danh sách buổi ({sessionDrafts.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddSessionDraft}
+                      className="h-8 px-2.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm buổi</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {sessionDrafts.map((row, idx) => (
+                      <div
+                        key={row.key}
+                        className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-end bg-[#FFFFFF] border border-[#EFE6E0] rounded-xl p-2.5"
+                      >
+                        <div>
+                          <label
+                            htmlFor={`session-label-${idx}`}
+                            className="block text-[11px] font-semibold text-[#78716C] mb-1"
+                          >
+                            Tên buổi {idx + 1} <span className="text-[#DC2626]">*</span>
+                          </label>
+                          <input
+                            id={`session-label-${idx}`}
+                            type="text"
+                            required
+                            maxLength={100}
+                            value={row.sessionLabel}
+                            onChange={(e) =>
+                              handleUpdateSessionDraft(row.key, 'sessionLabel', e.target.value)
+                            }
+                            placeholder="Sáng ngày 1"
+                            className="w-full h-9 px-2.5 text-xs bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-lg focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`session-date-${idx}`}
+                            className="block text-[11px] font-semibold text-[#78716C] mb-1"
+                          >
+                            Ngày diễn ra <span className="text-[#DC2626]">*</span>
+                          </label>
+                          <input
+                            id={`session-date-${idx}`}
+                            type="datetime-local"
+                            required
+                            value={row.eventDateStr}
+                            onChange={(e) =>
+                              handleUpdateSessionDraft(row.key, 'eventDateStr', e.target.value)
+                            }
+                            className="w-full h-9 px-2.5 text-xs font-mono bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-lg focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={sessionDrafts.length <= 2}
+                          onClick={() => handleRemoveSessionDraft(row.key)}
+                          aria-label={`Xóa buổi ${idx + 1}`}
+                          className="h-9 w-9 text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] disabled:bg-[#F5F5F4] disabled:text-[#A8A29E] disabled:border-[#E7E5E4] border border-[#FECACA] rounded-lg inline-flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Khung cài đặt nhanh Thời gian đăng ký */}
               <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#1C1917]">
-                    Cài đặt cổng đăng ký tham gia
-                  </span>
+                  <span className="text-xs font-bold text-[#1C1917]">Cổng đăng ký</span>
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1C1917] cursor-pointer">
                     <input
                       type="checkbox"
@@ -765,7 +1108,7 @@ export const AdminSemestersEvents: React.FC = () => {
                       htmlFor="modal-reg-start"
                       className="block text-[11px] font-semibold text-[#78716C] mb-1"
                     >
-                      Thời gian mở đăng ký
+                      Mở đăng ký
                     </label>
                     <input
                       id="modal-reg-start"
@@ -780,7 +1123,7 @@ export const AdminSemestersEvents: React.FC = () => {
                       htmlFor="modal-reg-end"
                       className="block text-[11px] font-semibold text-[#78716C] mb-1"
                     >
-                      Hạn đóng đăng ký
+                      Đóng đăng ký
                     </label>
                     <input
                       id="modal-reg-end"
@@ -798,15 +1141,15 @@ export const AdminSemestersEvents: React.FC = () => {
                   htmlFor="event-desc-input"
                   className="block text-xs font-semibold text-[#1C1917] mb-1.5"
                 >
-                  Mô tả chi tiết sự kiện
+                  Mô tả sự kiện
                 </label>
                 <textarea
                   id="event-desc-input"
-                  rows={4}
+                  rows={3}
                   maxLength={3000}
                   value={eventDescription}
                   onChange={(e) => setEventDescription(e.target.value)}
-                  placeholder="Địa điểm tổ chức, đối tượng tham gia, quyền lợi và quy định điểm danh..."
+                  placeholder="Địa điểm, đối tượng tham gia, lưu ý..."
                   className="w-full p-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
                 />
               </div>
@@ -821,12 +1164,17 @@ export const AdminSemestersEvents: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
+                  disabled={savingEvent}
+                  className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl cursor-pointer"
                 >
-                  {confirmPointsChangeNeeded
+                  {savingEvent
+                    ? 'Đang lưu...'
+                    : confirmPointsChangeNeeded
                     ? 'Xác nhận lưu thay đổi điểm'
-                    : editingEvent
+                    : editingEvent || editingGroup
                     ? 'Lưu cập nhật'
+                    : createMode === 'multi'
+                    ? `Tạo sự kiện (${sessionDrafts.length} buổi)`
                     : 'Tạo sự kiện'}
                 </button>
               </div>
@@ -836,7 +1184,7 @@ export const AdminSemestersEvents: React.FC = () => {
       )}
 
       {/* Hộp thoại xác nhận Xóa sự kiện */}
-      {eventToDelete && (
+      {itemToDelete && (
         <div
           role="dialog"
           aria-modal="true"
@@ -848,26 +1196,29 @@ export const AdminSemestersEvents: React.FC = () => {
               <h3 className="text-base font-bold text-[#1C1917]">Xác nhận xóa sự kiện</h3>
             </div>
             <p className="text-sm text-[#78716C] leading-relaxed mb-4">
-              Bạn có chắc chắn muốn xóa sự kiện{' '}
-              <strong className="text-[#1C1917]">"{eventToDelete.title}"</strong>?
-              {(totalRecordCountByEventId[eventToDelete.id] || 0) > 0 && (
+              Xóa <strong className="text-[#1C1917]">"{itemToDelete.displayTitle}"</strong>
+              {itemToDelete.isMultiSession
+                ? ` (gồm ${itemToDelete.sessions.length} buổi)`
+                : ''}
+              ?
+              {getGroupTotalRecords(itemToDelete) > 0 && (
                 <span className="block mt-2 text-[#DC2626] font-medium">
-                  Cảnh báo: Sự kiện này đang có{' '}
-                  {totalRecordCountByEventId[eventToDelete.id]} bản ghi tham gia của sinh viên. Toàn bộ bản ghi tham gia của sự kiện này cũng sẽ bị xóa.
+                  Toàn bộ {getGroupTotalRecords(itemToDelete)} bản ghi tham gia liên quan cũng sẽ bị
+                  xóa.
                 </span>
               )}
             </p>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEventToDelete(null)}
+                onClick={() => setItemToDelete(null)}
                 className="h-10 px-4 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl cursor-pointer"
               >
-                Hủy bỏ
+                Hủy
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDeleteEvent}
+                onClick={handleConfirmDeleteItem}
                 className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
               >
                 Xác nhận xóa
@@ -877,7 +1228,7 @@ export const AdminSemestersEvents: React.FC = () => {
         </div>
       )}
 
-      {/* Hộp thoại xác nhận Chốt danh sách tham gia */}
+      {/* Hộp thoại xác nhận Chốt danh sách tham gia (sự kiện 1 buổi) */}
       {eventToFinalize && (
         <div
           role="dialog"
@@ -890,28 +1241,26 @@ export const AdminSemestersEvents: React.FC = () => {
               <h3 className="text-base font-bold text-[#1C1917]">Chốt danh sách tham gia</h3>
             </div>
             <p className="text-sm text-[#78716C] leading-relaxed mb-4">
-              Chuyển trạng thái sự kiện{' '}
-              <strong className="text-[#1C1917]">"{eventToFinalize.title}"</strong> sang{' '}
+              Chuyển <strong className="text-[#1C1917]">"{eventToFinalize.title}"</strong> sang{' '}
               <span className="font-mono font-semibold text-[#1C1917]">finalized</span>.
             </p>
             <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 text-xs text-[#78716C] space-y-1.5 mb-5">
               <div>
-                • Sinh viên đã được duyệt:{' '}
+                • SV đã duyệt:{' '}
                 <strong className="font-mono text-[#1C1917]">
-                  {approvedCountByEventId[eventToFinalize.id] || 0} sinh viên
+                  {approvedCountByEventId[eventToFinalize.id] || 0} SV
                 </strong>
               </div>
               <div>
-                • Điểm chuẩn sự kiện:{' '}
+                • Điểm sự kiện:{' '}
                 <strong className="font-mono text-[#15803D]">
-                  +{formatPoints(eventToFinalize.points)} điểm (Tham gia một nửa: +
-                  {formatPoints(cleanDecimalPoints(eventToFinalize.points / 2))} điểm)
+                  +{formatPoints(eventToFinalize.points)} điểm
                 </strong>
               </div>
               <div>
-                • Hạn lưu trữ ảnh minh chứng (<span className="font-mono">imagesExpireAt</span>):{' '}
+                • Hạn lưu ảnh:{' '}
                 <strong className="font-mono text-[#1C1917]">
-                  {formatDateVN(computeImagesExpireAt(new Date()), true)} (7 ngày sau khi chốt)
+                  {formatDateVN(computeImagesExpireAt(new Date()), true)}
                 </strong>
               </div>
             </div>
@@ -928,7 +1277,7 @@ export const AdminSemestersEvents: React.FC = () => {
                 onClick={handleConfirmFinalizeEvent}
                 className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
               >
-                Xác nhận chốt danh sách
+                Xác nhận chốt
               </button>
             </div>
           </div>
@@ -937,3 +1286,4 @@ export const AdminSemestersEvents: React.FC = () => {
     </div>
   );
 };
+

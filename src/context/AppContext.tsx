@@ -64,6 +64,11 @@ import {
   validateAndExtractActvnEmail,
 } from '../utils/logic';
 import { getServerNow } from '../utils/serverClock';
+import {
+  composeSessionEventTitle,
+  generateEventGroupId,
+  getSessionDisplayLabel,
+} from '../utils/multiSessionEvents';
 
 export interface OnboardingPendingInfo {
   uid: string;
@@ -129,6 +134,19 @@ interface AppContextValue {
     checkOutEndAt?: Date | null;
     checkOutDurationMinutes?: number | null;
   }) => Promise<void>;
+  createMultiSessionEvent: (payload: {
+    groupTitle: string;
+    semesterId: string;
+    points: number;
+    description: string;
+    isRegistrationOpen: boolean;
+    registrationStartAt: Date | null;
+    registrationEndAt: Date | null;
+    sessions: Array<{
+      sessionLabel: string;
+      eventDate: Date;
+    }>;
+  }) => Promise<{ groupId: string; eventIds: string[] }>;
   updateEvent: (
     eventId: string,
     payload: {
@@ -147,6 +165,26 @@ interface AppContextValue {
       checkOutStartAt?: Date | null;
       checkOutEndAt?: Date | null;
       checkOutDurationMinutes?: number | null;
+    }
+  ) => Promise<void>;
+  updateEventGroupShared: (
+    groupId: string,
+    payload: {
+      groupTitle: string;
+      semesterId: string;
+      points: number;
+      description: string;
+      isRegistrationOpen: boolean;
+      registrationStartAt: Date | null;
+      registrationEndAt: Date | null;
+    }
+  ) => Promise<void>;
+  updateEventSessionDetails: (
+    eventId: string,
+    payload: {
+      sessionLabel: string;
+      eventDate: Date;
+      status: EventStatus;
     }
   ) => Promise<void>;
   updateEventAttendanceSettings: (
@@ -177,7 +215,9 @@ interface AppContextValue {
     }
   ) => Promise<void>;
   deleteEvent: (eventId: string) => Promise<void>;
+  deleteEventGroup: (groupId: string) => Promise<void>;
   finalizeEvent: (eventId: string) => Promise<void>;
+  fetchGroupParticipations: (eventIds: string[]) => Promise<ParticipationDoc[]>;
   importExcelParticipations: (
     eventId: string,
     validAttendedRows: ExcelParsedRow[]
@@ -203,6 +243,7 @@ interface AppContextValue {
   }) => Promise<void>;
   removeParticipation: (eventId: string, studentCode: string) => Promise<void>;
   registerForEvent: (eventId: string) => Promise<void>;
+  registerForEvents: (eventIds: string[]) => Promise<{ registeredCount: number }>;
   submitStudentMilestonePhoto: (params: {
     eventId: string;
     milestone: 'checkin' | 'checkout';
@@ -419,6 +460,75 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     imagesPurgedAt: null,
     createdAt: new Date('2026-04-01T08:00:00Z'),
   },
+  {
+    id: 'evt_olympic_kma_s1',
+    title: 'Tuần lễ Olympic Tin học KMA 2026 - Sáng ngày 1',
+    semesterId: 'sem_2026_hk1',
+    eventDate: new Date(Date.now() + 2 * 24 * 3600 * 1000),
+    points: 4,
+    description: 'Chuỗi hội thảo chuyên đề và thi đấu Olympic Tin học KMA gồm nhiều buổi độc lập.',
+    status: 'ongoing',
+    isRegistrationOpen: true,
+    registrationStartAt: new Date(Date.now() - 24 * 3600 * 1000),
+    registrationEndAt: new Date(Date.now() + 72 * 3600 * 1000),
+    isCheckInOpen: true,
+    checkInStartAt: new Date(Date.now() - 3600 * 1000),
+    checkInEndAt: new Date(Date.now() + 3 * 3600 * 1000),
+    checkInDurationMinutes: 240,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: new Date('2026-12-01T08:00:00Z'),
+    groupId: 'grp_olympic_kma_2026',
+    groupTitle: 'Tuần lễ Olympic Tin học KMA 2026',
+    sessionLabel: 'Sáng ngày 1',
+    sessionOrder: 1,
+  },
+  {
+    id: 'evt_olympic_kma_s2',
+    title: 'Tuần lễ Olympic Tin học KMA 2026 - Chiều ngày 1',
+    semesterId: 'sem_2026_hk1',
+    eventDate: new Date(Date.now() + 2 * 24 * 3600 * 1000 + 6 * 3600 * 1000),
+    points: 4,
+    description: 'Chuỗi hội thảo chuyên đề và thi đấu Olympic Tin học KMA gồm nhiều buổi độc lập.',
+    status: 'upcoming',
+    isRegistrationOpen: true,
+    registrationStartAt: new Date(Date.now() - 24 * 3600 * 1000),
+    registrationEndAt: new Date(Date.now() + 72 * 3600 * 1000),
+    isCheckInOpen: false,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: new Date('2026-12-01T08:00:00Z'),
+    groupId: 'grp_olympic_kma_2026',
+    groupTitle: 'Tuần lễ Olympic Tin học KMA 2026',
+    sessionLabel: 'Chiều ngày 1',
+    sessionOrder: 2,
+  },
+  {
+    id: 'evt_olympic_kma_s3',
+    title: 'Tuần lễ Olympic Tin học KMA 2026 - Chiều ngày 2',
+    semesterId: 'sem_2026_hk1',
+    eventDate: new Date(Date.now() + 3 * 24 * 3600 * 1000 + 6 * 3600 * 1000),
+    points: 4,
+    description: 'Chuỗi hội thảo chuyên đề và thi đấu Olympic Tin học KMA gồm nhiều buổi độc lập.',
+    status: 'upcoming',
+    isRegistrationOpen: true,
+    registrationStartAt: new Date(Date.now() - 24 * 3600 * 1000),
+    registrationEndAt: new Date(Date.now() + 72 * 3600 * 1000),
+    isCheckInOpen: false,
+    isCheckOutOpen: false,
+    finalizedAt: null,
+    imagesExpireAt: null,
+    imagesPurgedAt: null,
+    createdAt: new Date('2026-12-01T08:00:00Z'),
+    groupId: 'grp_olympic_kma_2026',
+    groupTitle: 'Tuần lễ Olympic Tin học KMA 2026',
+    sessionLabel: 'Chiều ngày 2',
+    sessionOrder: 3,
+  },
 ];
 
 const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
@@ -601,6 +711,58 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     earnedPoints: 1.5,
     reviewedBy: 'CT110001',
     reviewedAt: new Date('2026-12-06T08:30:00Z'),
+  },
+  {
+    id: 'evt_olympic_kma_s1_AT190204',
+    eventId: 'evt_olympic_kma_s1',
+    semesterId: 'sem_2026_hk1',
+    studentCode: 'AT190204',
+    fullName: 'Lê Thu Hà',
+    className: 'AT19B',
+    note: 'Tham gia buổi sáng',
+    source: 'manual',
+    status: 'approved',
+    registeredAt: new Date('2026-12-05T09:00:00Z'),
+    checkInPhotoPath: null,
+    checkInAt: new Date('2026-12-06T08:00:00Z'),
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutAt: new Date('2026-12-06T11:30:00Z'),
+    checkOutStatus: 'approved',
+    attendanceLevel: 'full',
+    earnedPoints: 4,
+    reviewedBy: 'CT110001',
+    reviewedAt: new Date('2026-12-06T12:00:00Z'),
+  },
+  {
+    id: 'evt_olympic_kma_s2_DT060118',
+    eventId: 'evt_olympic_kma_s2',
+    semesterId: 'sem_2026_hk1',
+    studentCode: 'DT060118',
+    fullName: 'Vũ Ngọc Ánh',
+    className: 'DT6A',
+    note: 'Đã nộp ảnh Check-in trực tuyến',
+    source: 'web_checkin',
+    status: 'pending_review',
+    registeredAt: new Date('2026-12-05T10:15:00Z'),
+    checkInPhotoPath: 'actvn_events/evt_olympic_kma_s2/checkin_DT060118',
+    checkInPhotoPublicId: 'actvn_events/evt_olympic_kma_s2/checkin_DT060118',
+    checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Vũ Ngọc Ánh',
+      'DT060118',
+      '06/12/2026 13:35:00',
+      'CHECK-IN',
+      '#1e293b'
+    ),
+    checkInAt: new Date('2026-12-06T13:35:00Z'),
+    checkInStatus: 'pending_review',
+    checkOutPhotoPath: null,
+    checkOutAt: null,
+    checkOutStatus: 'none',
+    attendanceLevel: 'none',
+    earnedPoints: 0,
+    reviewedBy: null,
+    reviewedAt: null,
   },
 ];
 
@@ -868,6 +1030,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             imagesExpireAt: data.imagesExpireAt || null,
             imagesPurgedAt: data.imagesPurgedAt || null,
             createdAt: data.createdAt || null,
+            groupId:
+              typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null,
+            groupTitle:
+              typeof data.groupTitle === 'string' && data.groupTitle.trim()
+                ? data.groupTitle.trim()
+                : null,
+            sessionLabel:
+              typeof data.sessionLabel === 'string' && data.sessionLabel.trim()
+                ? data.sessionLabel.trim()
+                : null,
+            sessionOrder: typeof data.sessionOrder === 'number' ? data.sessionOrder : null,
           };
         });
         setEvents(list);
@@ -1360,6 +1533,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         imagesExpireAt: null,
         imagesPurgedAt: null,
         createdAt: new Date(),
+        groupId: null,
+        groupTitle: null,
+        sessionLabel: null,
+        sessionOrder: null,
       };
       setEvents((prev) => [newEvt, ...prev]);
       return;
@@ -1388,9 +1565,130 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         imagesExpireAt: null,
         imagesPurgedAt: null,
         createdAt: serverTimestamp(),
+        groupId: null,
+        groupTitle: null,
+        sessionLabel: null,
+        sessionOrder: null,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `events/${newId}`);
+    }
+  };
+
+  const createMultiSessionEvent = async (payload: {
+    groupTitle: string;
+    semesterId: string;
+    points: number;
+    description: string;
+    isRegistrationOpen: boolean;
+    registrationStartAt: Date | null;
+    registrationEndAt: Date | null;
+    sessions: Array<{
+      sessionLabel: string;
+      eventDate: Date;
+    }>;
+  }): Promise<{ groupId: string; eventIds: string[] }> => {
+    const cleanGroupTitle = payload.groupTitle.trim().slice(0, 200);
+    if (!cleanGroupTitle) {
+      throw new Error('Vui lòng nhập tên sự kiện.');
+    }
+    if (payload.sessions.length < 2) {
+      throw new Error('Sự kiện nhiều buổi cần tối thiểu 2 buổi.');
+    }
+    if (payload.sessions.length > 100) {
+      throw new Error('Số lượng buổi tối đa là 100.');
+    }
+
+    const cleanDesc = payload.description.trim().slice(0, 3000);
+    const pts = cleanDecimalPoints(Math.max(0, Math.min(1000, Number(payload.points) || 0)));
+    const nowMs = Date.now();
+    const groupId = generateEventGroupId(nowMs);
+    const regStart = payload.registrationStartAt ?? new Date();
+    const regEnd = payload.registrationEndAt;
+
+    const preparedSessions = payload.sessions.map((item, idx) => {
+      const sessionOrder = idx + 1;
+      const cleanLabel = item.sessionLabel.trim().slice(0, 100) || `Buổi ${sessionOrder}`;
+      const eventId = `evt_${nowMs}_${sessionOrder}`;
+      const title = composeSessionEventTitle(cleanGroupTitle, cleanLabel);
+      return {
+        id: eventId,
+        title,
+        sessionLabel: cleanLabel,
+        sessionOrder,
+        eventDate: item.eventDate,
+      };
+    });
+
+    if (isDemoMode) {
+      const createdAt = new Date();
+      const newDocs: EventDoc[] = preparedSessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        semesterId: payload.semesterId,
+        eventDate: s.eventDate,
+        points: pts,
+        description: cleanDesc,
+        status: 'upcoming',
+        isRegistrationOpen: payload.isRegistrationOpen,
+        registrationStartAt: regStart,
+        registrationEndAt: regEnd,
+        isCheckInOpen: false,
+        isCheckOutOpen: false,
+        checkInStartAt: null,
+        checkInEndAt: null,
+        checkInDurationMinutes: null,
+        checkOutStartAt: null,
+        checkOutEndAt: null,
+        checkOutDurationMinutes: null,
+        finalizedAt: null,
+        imagesExpireAt: null,
+        imagesPurgedAt: null,
+        createdAt,
+        groupId,
+        groupTitle: cleanGroupTitle,
+        sessionLabel: s.sessionLabel,
+        sessionOrder: s.sessionOrder,
+      }));
+      setEvents((prev) => [...newDocs, ...prev]);
+      return { groupId, eventIds: preparedSessions.map((s) => s.id) };
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const s of preparedSessions) {
+        batch.set(doc(db, 'events', s.id), {
+          title: s.title,
+          semesterId: payload.semesterId,
+          eventDate: Timestamp.fromDate(s.eventDate),
+          points: pts,
+          description: cleanDesc,
+          status: 'upcoming',
+          isRegistrationOpen: payload.isRegistrationOpen,
+          registrationStartAt: regStart ? Timestamp.fromDate(regStart) : null,
+          registrationEndAt: regEnd ? Timestamp.fromDate(regEnd) : null,
+          isCheckInOpen: false,
+          isCheckOutOpen: false,
+          checkInStartAt: null,
+          checkInEndAt: null,
+          checkInDurationMinutes: null,
+          checkOutStartAt: null,
+          checkOutEndAt: null,
+          checkOutDurationMinutes: null,
+          finalizedAt: null,
+          imagesExpireAt: null,
+          imagesPurgedAt: null,
+          createdAt: serverTimestamp(),
+          groupId,
+          groupTitle: cleanGroupTitle,
+          sessionLabel: s.sessionLabel,
+          sessionOrder: s.sessionOrder,
+        });
+      }
+      await batch.commit();
+      return { groupId, eventIds: preparedSessions.map((s) => s.id) };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `events/group:${groupId}`);
     }
   };
 
@@ -1474,6 +1772,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  /**
+   * Cập nhật đồng bộ các trường dùng chung cho toàn bộ các buổi trong cùng nhóm sự kiện (groupId)
+   */
+  const updateEventGroupShared = async (
+    groupId: string,
+    payload: {
+      groupTitle: string;
+      semesterId: string;
+      points: number;
+      description: string;
+      isRegistrationOpen: boolean;
+      registrationStartAt: Date | null;
+      registrationEndAt: Date | null;
+    }
+  ) => {
+    const cleanGroupTitle = payload.groupTitle.trim().slice(0, 200);
+    const cleanDesc = payload.description.trim().slice(0, 3000);
+    const pts = cleanDecimalPoints(Math.max(0, Math.min(1000, Number(payload.points) || 0)));
+    const groupSessions = events.filter((e) => e.groupId === groupId);
+    if (groupSessions.length === 0) return;
+
+    if (isDemoMode) {
+      setEvents((prev) =>
+        prev.map((e) => {
+          if (e.groupId !== groupId) return e;
+          const label = getSessionDisplayLabel(e);
+          return {
+            ...e,
+            groupTitle: cleanGroupTitle,
+            title: composeSessionEventTitle(cleanGroupTitle, label),
+            semesterId: payload.semesterId,
+            points: pts,
+            description: cleanDesc,
+            isRegistrationOpen: payload.isRegistrationOpen,
+            registrationStartAt: payload.registrationStartAt,
+            registrationEndAt: payload.registrationEndAt,
+          };
+        })
+      );
+      return;
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const s of groupSessions) {
+        const label = getSessionDisplayLabel(s);
+        batch.update(doc(db, 'events', s.id), {
+          groupTitle: cleanGroupTitle,
+          title: composeSessionEventTitle(cleanGroupTitle, label),
+          semesterId: payload.semesterId,
+          points: pts,
+          description: cleanDesc,
+          isRegistrationOpen: payload.isRegistrationOpen,
+          registrationStartAt: payload.registrationStartAt
+            ? Timestamp.fromDate(payload.registrationStartAt)
+            : null,
+          registrationEndAt: payload.registrationEndAt
+            ? Timestamp.fromDate(payload.registrationEndAt)
+            : null,
+        });
+      }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `events/group:${groupId}`);
+    }
+  };
+
+  /**
+   * Cập nhật riêng các trường độc lập của 1 buổi trong sự kiện nhiều buổi (sessionLabel, eventDate, status)
+   */
+  const updateEventSessionDetails = async (
+    eventId: string,
+    payload: {
+      sessionLabel: string;
+      eventDate: Date;
+      status: EventStatus;
+    }
+  ) => {
+    const target = events.find((e) => e.id === eventId);
+    if (!target) return;
+
+    const cleanLabel = payload.sessionLabel.trim().slice(0, 100);
+    if (!cleanLabel) {
+      throw new Error('Vui lòng nhập tên buổi.');
+    }
+    const baseGroupTitle = target.groupTitle?.trim() || target.title.trim();
+    const recomputedTitle = target.groupId
+      ? composeSessionEventTitle(baseGroupTitle, cleanLabel)
+      : cleanLabel.slice(0, 200);
+
+    if (isDemoMode) {
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                sessionLabel: cleanLabel,
+                title: recomputedTitle,
+                eventDate: payload.eventDate,
+                status: payload.status,
+              }
+            : e
+        )
+      );
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'events', eventId), {
+        sessionLabel: cleanLabel,
+        title: recomputedTitle,
+        eventDate: Timestamp.fromDate(payload.eventDate),
+        status: payload.status,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
+    }
+  };
+
   const updateEventRegistrationSettings = async (
     eventId: string,
     settings: {
@@ -1490,10 +1907,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Thời gian đóng đăng ký phải sau thời gian mở đăng ký.');
     }
 
+    const target = events.find((e) => e.id === eventId);
+    const targetIds =
+      target?.groupId
+        ? events.filter((e) => e.groupId === target.groupId).map((e) => e.id)
+        : [eventId];
+    const targetIdSet = new Set(targetIds);
+
     if (isDemoMode) {
       setEvents((prev) =>
         prev.map((e) =>
-          e.id === eventId
+          targetIdSet.has(e.id)
             ? {
                 ...e,
                 isRegistrationOpen: settings.isRegistrationOpen,
@@ -1507,15 +1931,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
-      await updateDoc(doc(db, 'events', eventId), {
-        isRegistrationOpen: settings.isRegistrationOpen,
-        registrationStartAt: settings.registrationStartAt
-          ? Timestamp.fromDate(settings.registrationStartAt)
-          : null,
-        registrationEndAt: settings.registrationEndAt
-          ? Timestamp.fromDate(settings.registrationEndAt)
-          : null,
-      });
+      const batch = writeBatch(db);
+      for (const id of targetIds) {
+        batch.update(doc(db, 'events', id), {
+          isRegistrationOpen: settings.isRegistrationOpen,
+          registrationStartAt: settings.registrationStartAt
+            ? Timestamp.fromDate(settings.registrationStartAt)
+            : null,
+          registrationEndAt: settings.registrationEndAt
+            ? Timestamp.fromDate(settings.registrationEndAt)
+            : null,
+        });
+      }
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -1759,6 +2187,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `events/${eventId}`);
+    }
+  };
+
+  const deleteEventGroup = async (groupId: string) => {
+    const sessionIds = events.filter((e) => e.groupId === groupId).map((e) => e.id);
+    if (sessionIds.length === 0) return;
+
+    if (isDemoMode) {
+      const idSet = new Set(sessionIds);
+      setEvents((prev) => prev.filter((e) => !idSet.has(e.id)));
+      setParticipations((prev) => prev.filter((p) => !idSet.has(p.eventId)));
+      return;
+    }
+
+    try {
+      for (const sid of sessionIds) {
+        const partSnap = await getDocs(
+          query(collection(db, 'participations'), where('eventId', '==', sid), limit(450))
+        );
+        const batch = writeBatch(db);
+        partSnap.docs.forEach((d) => batch.delete(d.ref));
+        batch.delete(doc(db, 'events', sid));
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `events/group:${groupId}`);
+    }
+  };
+
+  /**
+   * Tải đầy đủ danh sách participations cho toàn bộ các buổi trong 1 nhóm sự kiện (phục vụ xuất Excel nhiều sheet)
+   */
+  const fetchGroupParticipations = async (eventIds: string[]): Promise<ParticipationDoc[]> => {
+    const uniqueIds = Array.from(new Set(eventIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+
+    if (isDemoMode) {
+      const idSet = new Set(uniqueIds);
+      return participations.filter((p) => idSet.has(p.eventId));
+    }
+
+    try {
+      const results: ParticipationDoc[] = [];
+      const chunks = chunkList(uniqueIds, 10);
+      for (const chunk of chunks) {
+        const snap = await getDocs(
+          query(collection(db, 'participations'), where('eventId', 'in', chunk))
+        );
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          results.push({
+            id: d.id,
+            eventId: String(data.eventId || ''),
+            semesterId: String(data.semesterId || ''),
+            studentCode: String(data.studentCode || ''),
+            fullName: String(data.fullName || ''),
+            className: String(data.className || ''),
+            note: String(data.note || ''),
+            source: data.source || 'excel_import',
+            status: data.status || 'approved',
+            registeredAt: data.registeredAt || null,
+            checkInPhotoPath: data.checkInPhotoPath || null,
+            checkInPhotoUrl: data.checkInPhotoUrl || null,
+            checkInPhotoPublicId: data.checkInPhotoPublicId || data.checkInPhotoPath || null,
+            checkInAt: data.checkInAt || null,
+            checkInStatus: (data.checkInStatus as MilestoneReviewStatus) || null,
+            checkOutPhotoPath: data.checkOutPhotoPath || null,
+            checkOutPhotoUrl: data.checkOutPhotoUrl || null,
+            checkOutPhotoPublicId: data.checkOutPhotoPublicId || data.checkOutPhotoPath || null,
+            checkOutAt: data.checkOutAt || null,
+            checkOutStatus: (data.checkOutStatus as MilestoneReviewStatus) || null,
+            attendanceLevel: (data.attendanceLevel as AttendanceLevel) || null,
+            customMaxPoints:
+              typeof data.customMaxPoints === 'number'
+                ? cleanDecimalPoints(data.customMaxPoints)
+                : null,
+            earnedPoints:
+              typeof data.earnedPoints === 'number'
+                ? cleanDecimalPoints(data.earnedPoints)
+                : null,
+            reviewedBy: data.reviewedBy || null,
+            reviewedAt: data.reviewedAt || null,
+          });
+        });
+      }
+      return results;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'participations');
     }
   };
 
@@ -2269,6 +2785,114 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `participations/${partId}`);
+    }
+  };
+
+  /**
+   * Sinh viên đăng ký 1 hoặc nhiều buổi cùng lúc (không hủy các buổi đã đăng ký trước đó)
+   */
+  const registerForEvents = async (eventIds: string[]): Promise<{ registeredCount: number }> => {
+    if (!currentUser) {
+      throw new Error('Vui lòng đăng nhập để đăng ký sự kiện.');
+    }
+    const uniqueIds = Array.from(new Set(eventIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      throw new Error('Vui lòng chọn ít nhất 1 buổi.');
+    }
+
+    const code = normalizeStudentCode(currentUser.studentCode);
+    const serverNow = getServerNow();
+    const targetEvents: EventDoc[] = [];
+
+    for (const eid of uniqueIds) {
+      const evt = events.find((e) => e.id === eid);
+      if (!evt) continue;
+      const partId = `${eid}_${code}`;
+      if (participations.some((p) => p.id === partId)) continue;
+      const regWindow = evaluateEventRegistrationWindow(evt, serverNow);
+      if (!regWindow.isOpen) {
+        throw new Error(
+          `Cổng đăng ký đã đóng${regWindow.detail ? ` (${regWindow.detail})` : ''}.`
+        );
+      }
+      targetEvents.push(evt);
+    }
+
+    if (targetEvents.length === 0) {
+      return { registeredCount: 0 };
+    }
+
+    const cleanName = currentUser.fullName.trim().slice(0, 120) || code;
+    const cleanClass = currentUser.className.trim().toUpperCase().slice(0, 50) || 'ACTVN';
+    const noteText = 'Đăng ký trực tuyến trên hệ thống';
+
+    if (isDemoMode) {
+      const now = new Date();
+      const newRecords: ParticipationDoc[] = targetEvents.map((evt) => ({
+        id: `${evt.id}_${code}`,
+        eventId: evt.id,
+        semesterId: evt.semesterId,
+        studentCode: code,
+        fullName: cleanName,
+        className: cleanClass,
+        note: noteText,
+        source: 'web_checkin',
+        status: 'registered',
+        registeredAt: now,
+        checkInPhotoPath: null,
+        checkInPhotoUrl: null,
+        checkInPhotoPublicId: null,
+        checkInAt: null,
+        checkInStatus: 'none',
+        checkOutPhotoPath: null,
+        checkOutPhotoUrl: null,
+        checkOutPhotoPublicId: null,
+        checkOutAt: null,
+        checkOutStatus: 'none',
+        attendanceLevel: 'none',
+        earnedPoints: 0,
+        reviewedBy: null,
+        reviewedAt: null,
+      }));
+      const newIdSet = new Set(newRecords.map((r) => r.id));
+      setParticipations((prev) => [...newRecords, ...prev.filter((p) => !newIdSet.has(p.id))]);
+      return { registeredCount: newRecords.length };
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const evt of targetEvents) {
+        const partId = `${evt.id}_${code}`;
+        batch.set(doc(db, 'participations', partId), {
+          eventId: evt.id,
+          semesterId: evt.semesterId,
+          studentCode: code,
+          fullName: cleanName,
+          className: cleanClass,
+          note: noteText,
+          source: 'web_checkin',
+          status: 'registered',
+          registeredAt: serverTimestamp(),
+          checkInPhotoPath: null,
+          checkInPhotoUrl: null,
+          checkInPhotoPublicId: null,
+          checkInAt: null,
+          checkInStatus: 'none',
+          checkOutPhotoPath: null,
+          checkOutPhotoUrl: null,
+          checkOutPhotoPublicId: null,
+          checkOutAt: null,
+          checkOutStatus: 'none',
+          attendanceLevel: 'none',
+          earnedPoints: 0,
+          reviewedBy: null,
+          reviewedAt: null,
+        });
+      }
+      await batch.commit();
+      return { registeredCount: targetEvents.length };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'participations');
     }
   };
 
@@ -2922,17 +3546,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createSemester,
         setCurrentSemester,
         createEvent,
+        createMultiSessionEvent,
         updateEvent,
+        updateEventGroupShared,
+        updateEventSessionDetails,
         updateEventAttendanceSettings,
         updateEventRegistrationSettings,
         updateEventMilestoneSettings,
         deleteEvent,
+        deleteEventGroup,
         finalizeEvent,
+        fetchGroupParticipations,
         importExcelParticipations,
         importStudentAccountsFromExcel,
         upsertManualParticipation,
         removeParticipation,
         registerForEvent,
+        registerForEvents,
         submitStudentMilestonePhoto,
         reviewStudentMilestonePhoto,
         batchApproveEventPendingPhotos,

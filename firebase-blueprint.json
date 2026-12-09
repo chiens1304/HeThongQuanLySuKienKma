@@ -175,6 +175,28 @@
           "type": "string",
           "format": "date-time",
           "description": "Thời điểm tạo sự kiện (serverTimestamp)"
+        },
+        "groupId": {
+          "type": "string",
+          "description": "ID nhóm sự kiện nhiều buổi (null nếu sự kiện 1 buổi)",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "groupTitle": {
+          "type": "string",
+          "description": "Tên chung của sự kiện nhiều buổi",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionLabel": {
+          "type": "string",
+          "description": "Nhãn buổi (ví dụ: Sáng ngày 1, Chiều ngày 1)",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sessionOrder": {
+          "type": "number",
+          "description": "Thứ tự buổi trong nhóm sự kiện (số nguyên từ 1 đến 100)"
         }
       },
       "required": [
