@@ -268,7 +268,7 @@ export const CameraCaptureModal: React.FC<Props> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="camera-modal-title"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-[65] bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
     >
       <div className="bg-slate-900 text-white w-full max-w-lg rounded-2xl border border-slate-700 overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
         {/* Header */}

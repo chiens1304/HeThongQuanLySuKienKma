@@ -203,7 +203,7 @@ export const StudentAppealModal: React.FC<StudentAppealModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="student-appeal-modal-title"
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div className="bg-[#FFFFFF] w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-[#EFE6E0] max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-5 py-4 border-b border-[#EFE6E0] flex items-center justify-between gap-2">
@@ -497,7 +497,7 @@ export const StudentAppealModal: React.FC<StudentAppealModalProps> = ({
           aria-modal="true"
           aria-label="Phóng to ảnh minh chứng"
           onClick={() => setZoomImageUrl(null)}
-          className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4 cursor-pointer"
+          className="fixed inset-0 z-[70] bg-black/80 flex items-center justify-center p-4 cursor-pointer"
         >
           <img
             src={zoomImageUrl}
