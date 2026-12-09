@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Lock,
   Plus,
   QrCode,
@@ -267,10 +268,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
   const [cioSearch, setCioSearch] = useState<string>('');
   const [cioFilter, setCioFilter] = useState<CheckInOutFilterPill>('all');
   const [batchApproving, setBatchApproving] = useState<boolean>(false);
-  const [reviewingKey, setReviewingKey] = useState<string | null>(null);
+  const [reviewingAction, setReviewingAction] = useState<{
+    key: string;
+    decision: 'approved' | 'rejected';
+  } | null>(null);
 
   // --- STATE LIGHTBOX XEM ẢNH PHÓNG TO ---
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [lightboxError, setLightboxError] = useState<string | null>(null);
 
   // --- STATE MODAL ĐIỂM DANH THỦ CÔNG ---
   const [showManualModal, setShowManualModal] = useState<boolean>(false);
@@ -648,16 +653,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     }
   };
 
-  // Duyệt hoặc Từ chối từng mốc ảnh (Check-in / Check-out)
+  // Duyệt hoặc Từ chối từng mốc ảnh (Check-in / Check-out) theo cơ chế Xóa trước - Cập nhật sau
   const handleReviewMilestone = async (
     studentCode: string,
     milestone: 'checkin' | 'checkout',
     decision: 'approved' | 'rejected'
-  ) => {
+  ): Promise<boolean> => {
     setBannerMsg(null);
     setErrorMsg(null);
+    setLightboxError(null);
     const key = `${studentCode}_${milestone}`;
-    setReviewingKey(key);
+    setReviewingAction({ key, decision });
     try {
       await reviewStudentMilestonePhoto({
         eventId: currentEvent.id,
@@ -668,12 +674,16 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       setBannerMsg(
         decision === 'approved'
           ? `Đã duyệt ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
-          : `Đã từ chối ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
+          : `Đã từ chối và xóa ảnh ${milestone === 'checkin' ? 'Check-in' : 'Check-out'} của SV ${studentCode}.`
       );
+      return true;
     } catch (err: unknown) {
-      setErrorMsg(formatUserFacingErrorMessage(err));
+      const msg = formatUserFacingErrorMessage(err);
+      setErrorMsg(msg);
+      setLightboxError(msg);
+      return false;
     } finally {
-      setReviewingKey(null);
+      setReviewingAction(null);
     }
   };
 
@@ -1023,6 +1033,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
       (item) => item.studentCode === studentCode && item.milestone === milestone
     );
     if (idx !== -1) {
+      setLightboxError(null);
       setLightboxIndex(idx);
     }
   };
@@ -1747,7 +1758,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                     <button
                                       type="button"
                                       disabled={
-                                        reviewingKey === `${p.studentCode}_checkin` ||
+                                        reviewingAction?.key === `${p.studentCode}_checkin` ||
                                         ciStatus === 'approved'
                                       }
                                       onClick={() =>
@@ -1757,17 +1768,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'approved'
                                         )
                                       }
-                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
                                         ciStatus === 'approved'
                                           ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] cursor-default'
                                           : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
                                       }`}
                                     >
-                                      {ciStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
+                                      {reviewingAction?.key === `${p.studentCode}_checkin` &&
+                                      reviewingAction.decision === 'approved' ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Đang lưu...</span>
+                                        </>
+                                      ) : ciStatus === 'approved' ? (
+                                        'Đã duyệt'
+                                      ) : (
+                                        'Duyệt'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
-                                      disabled={reviewingKey === `${p.studentCode}_checkin`}
+                                      disabled={reviewingAction?.key === `${p.studentCode}_checkin`}
                                       onClick={() =>
                                         handleReviewMilestone(
                                           p.studentCode,
@@ -1775,9 +1796,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'rejected'
                                         )
                                       }
-                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] cursor-pointer"
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                     >
-                                      Từ chối
+                                      {reviewingAction?.key === `${p.studentCode}_checkin` &&
+                                      reviewingAction.decision === 'rejected' ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Đang xóa...</span>
+                                        </>
+                                      ) : (
+                                        'Từ chối'
+                                      )}
                                     </button>
                                   </div>
                                 </div>
@@ -1827,7 +1856,7 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                     <button
                                       type="button"
                                       disabled={
-                                        reviewingKey === `${p.studentCode}_checkout` ||
+                                        reviewingAction?.key === `${p.studentCode}_checkout` ||
                                         coStatus === 'approved'
                                       }
                                       onClick={() =>
@@ -1837,17 +1866,27 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'approved'
                                         )
                                       }
-                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
                                         coStatus === 'approved'
                                           ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] cursor-default'
                                           : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
                                       }`}
                                     >
-                                      {coStatus === 'approved' ? 'Đã duyệt' : 'Duyệt'}
+                                      {reviewingAction?.key === `${p.studentCode}_checkout` &&
+                                      reviewingAction.decision === 'approved' ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Đang lưu...</span>
+                                        </>
+                                      ) : coStatus === 'approved' ? (
+                                        'Đã duyệt'
+                                      ) : (
+                                        'Duyệt'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
-                                      disabled={reviewingKey === `${p.studentCode}_checkout`}
+                                      disabled={reviewingAction?.key === `${p.studentCode}_checkout`}
                                       onClick={() =>
                                         handleReviewMilestone(
                                           p.studentCode,
@@ -1855,9 +1894,17 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
                                           'rejected'
                                         )
                                       }
-                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] cursor-pointer"
+                                      className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                     >
-                                      Từ chối
+                                      {reviewingAction?.key === `${p.studentCode}_checkout` &&
+                                      reviewingAction.decision === 'rejected' ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Đang xóa...</span>
+                                        </>
+                                      ) : (
+                                        'Từ chối'
+                                      )}
                                     </button>
                                   </div>
                                 </div>
@@ -2059,37 +2106,77 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleReviewMilestone(
-                    activeLightboxItem.studentCode,
-                    activeLightboxItem.milestone,
-                    'rejected'
-                  );
-                  setLightboxIndex(null);
-                }}
-                className="h-10 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>Từ chối</span>
-              </button>
+            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/70 space-y-2.5">
+              {lightboxError && (
+                <div className="px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{lightboxError}</span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={
+                    reviewingAction?.key ===
+                    `${activeLightboxItem.studentCode}_${activeLightboxItem.milestone}`
+                  }
+                  onClick={async () => {
+                    const succeeded = await handleReviewMilestone(
+                      activeLightboxItem.studentCode,
+                      activeLightboxItem.milestone,
+                      'rejected'
+                    );
+                    if (succeeded) {
+                      setLightboxIndex(null);
+                    }
+                  }}
+                  className="h-10 px-4 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {reviewingAction?.key ===
+                    `${activeLightboxItem.studentCode}_${activeLightboxItem.milestone}` &&
+                  reviewingAction.decision === 'rejected' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang xóa ảnh...</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-4 h-4" />
+                      <span>Từ chối</span>
+                    </>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleReviewMilestone(
-                    activeLightboxItem.studentCode,
-                    activeLightboxItem.milestone,
-                    'approved'
-                  );
-                }}
-                className="h-10 px-5 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>Duyệt</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={
+                    reviewingAction?.key ===
+                    `${activeLightboxItem.studentCode}_${activeLightboxItem.milestone}`
+                  }
+                  onClick={async () => {
+                    await handleReviewMilestone(
+                      activeLightboxItem.studentCode,
+                      activeLightboxItem.milestone,
+                      'approved'
+                    );
+                  }}
+                  className="h-10 px-5 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {reviewingAction?.key ===
+                    `${activeLightboxItem.studentCode}_${activeLightboxItem.milestone}` &&
+                  reviewingAction.decision === 'approved' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang lưu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Duyệt</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

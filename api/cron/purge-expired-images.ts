@@ -1,12 +1,20 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  chunkArray,
+  CLOUDINARY_BATCH_SIZE,
+  extractCloudinaryPublicIdFromUrl,
+  normalizeCloudinaryPublicId,
+  purgeEventImagesOnCloudinary,
+} from '../_lib/cloudinaryPurge.js';
+
+export { CLOUDINARY_BATCH_SIZE, extractCloudinaryPublicIdFromUrl };
 
 export const DEFAULT_FIRESTORE_DATABASE_ID =
   'ai-studio-actvnqunlskinimr-4a0743d9-29fa-4f1f-a015-7b79c3c85831';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_OAUTH_SCOPES = 'https://www.googleapis.com/auth/cloud-platform';
-export const CLOUDINARY_BATCH_SIZE = 100;
 export const FIRESTORE_BATCH_SIZE = 400;
 
 export interface ServiceAccountCredentials {
@@ -72,51 +80,8 @@ export function verifyCronAuthorizationHeader(
   return crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
-export function isValidActvnCloudinaryPublicId(publicId: unknown): publicId is string {
-  if (typeof publicId !== 'string') return false;
-  const trimmed = publicId.trim();
-  if (!trimmed.startsWith('actvn_events/')) return false;
-  if (trimmed.length < 15 || trimmed.length > 500) return false;
-  if (trimmed.includes('..') || trimmed.includes('//') || trimmed.includes('\\')) return false;
-  return /^actvn_events\/[a-zA-Z0-9_\-/]+$/.test(trimmed);
-}
-
-export function extractCloudinaryPublicIdFromUrl(url: unknown): string | null {
-  if (typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    if (!parsed.hostname.toLowerCase().endsWith('cloudinary.com')) return null;
-
-    const uploadMarker = '/image/upload/';
-    const markerIdx = parsed.pathname.indexOf(uploadMarker);
-    if (markerIdx === -1) return null;
-
-    const decoded = decodeURIComponent(parsed.pathname.slice(markerIdx + uploadMarker.length));
-    const actvnIdx = decoded.indexOf('actvn_events/');
-    if (actvnIdx === -1) return null;
-
-    const withoutExt = decoded
-      .slice(actvnIdx)
-      .replace(/^\/+/, '')
-      .replace(/\.[a-zA-Z0-9]{2,5}$/, '');
-
-    return isValidActvnCloudinaryPublicId(withoutExt) ? withoutExt : null;
-  } catch {
-    return null;
-  }
-}
-
 export function chunkItems<T>(items: T[], size: number): T[][] {
-  if (size <= 0 || items.length === 0) return [];
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
-  }
-  return chunks;
+  return chunkArray(items, size);
 }
 
 export function readFirestoreStringField(
@@ -173,6 +138,10 @@ export function hasAppealImageData(fields: Record<string, FirestoreValue> | unde
   return keys.some((k) => readFirestoreStringArrayField(fields, k).length > 0);
 }
 
+/**
+ * Thu thập toàn bộ public_id hợp lệ từ participations & appeals (bao gồm cả dữ liệu cũ ngoài
+ * actvn_events/, Dynamic Folder Mode không có tiền tố thư mục, và dự phòng tách từ URL Cloudinary).
+ */
 export function collectPublicIdsFromDocs(
   participationDocs: FirestoreRestDocument[],
   appealDocs: FirestoreRestDocument[]
@@ -180,8 +149,9 @@ export function collectPublicIdsFromDocs(
   const unique = new Set<string>();
 
   const addCandidate = (value: string | null) => {
-    if (isValidActvnCloudinaryPublicId(value)) {
-      unique.add(value.trim());
+    const normalized = normalizeCloudinaryPublicId(value);
+    if (normalized) {
+      unique.add(normalized);
     }
   };
 
@@ -455,116 +425,6 @@ async function commitFirestoreWritesInBatches(params: {
   }
 }
 
-async function destroyCloudinarySingle(params: {
-  cloudName: string;
-  apiKey: string;
-  apiSecret: string;
-  publicId: string;
-}): Promise<boolean> {
-  const { cloudName, apiKey, apiSecret, publicId } = params;
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = crypto
-    .createHash('sha1')
-    .update(`public_id=${publicId}&timestamp=${timestamp}${apiSecret}`)
-    .digest('hex');
-
-  const formParams = new URLSearchParams();
-  formParams.append('public_id', publicId);
-  formParams.append('timestamp', String(timestamp));
-  formParams.append('api_key', apiKey);
-  formParams.append('signature', signature);
-
-  const response = await fetch(
-    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: formParams.toString(),
-    }
-  );
-
-  const data = (await response.json().catch(() => ({}))) as {
-    result?: string;
-    error?: { message?: string };
-  };
-
-  if (response.ok && (data.result === 'ok' || data.result === 'not found')) {
-    return data.result === 'ok';
-  }
-  throw new Error(data.error?.message || `Cloudinary destroy thất bại cho ${publicId}.`);
-}
-
-async function deleteCloudinaryPublicIdsInChunks(publicIds: string[]): Promise<number> {
-  if (publicIds.length === 0) return 0;
-
-  const cloudName = (
-    process.env.VITE_CLOUDINARY_CLOUD_NAME ||
-    process.env.CLOUDINARY_CLOUD_NAME ||
-    ''
-  ).trim();
-  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
-
-  if (!cloudName || !apiKey || !apiSecret) {
-    throw new Error(
-      'Thiếu biến môi trường Cloudinary trên server (VITE_CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET).'
-    );
-  }
-
-  const basicAuth = Buffer.from(`${apiKey}:${apiSecret}`, 'utf8').toString('base64');
-  const chunks = chunkItems(publicIds, CLOUDINARY_BATCH_SIZE);
-  let deletedCount = 0;
-
-  for (const chunk of chunks) {
-    const formParams = new URLSearchParams();
-    for (const id of chunk) {
-      formParams.append('public_ids[]', id);
-    }
-
-    const adminDeleteUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(
-      cloudName
-    )}/resources/image/upload`;
-
-    const response = await fetch(adminDeleteUrl, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Basic ${basicAuth}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: formParams.toString(),
-    });
-
-    if (response.ok) {
-      const data = (await response.json().catch(() => ({}))) as {
-        deleted?: Record<string, string>;
-      };
-      if (data.deleted && typeof data.deleted === 'object') {
-        for (const status of Object.values(data.deleted)) {
-          if (status === 'deleted') {
-            deletedCount++;
-          }
-        }
-      } else {
-        deletedCount += chunk.length;
-      }
-      continue;
-    }
-
-    // Dự phòng bằng Upload Destroy API (SHA-1) nếu Admin API từ chối body trên DELETE
-    for (const id of chunk) {
-      const removed = await destroyCloudinarySingle({
-        cloudName,
-        apiKey,
-        apiSecret,
-        publicId: id,
-      });
-      if (removed) deletedCount++;
-    }
-  }
-
-  return deletedCount;
-}
-
 function sendJson(res: VercelLikeResponse, statusCode: number, body: Record<string, unknown>) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (typeof res.status === 'function' && typeof res.json === 'function') {
@@ -581,9 +441,11 @@ function sendJson(res: VercelLikeResponse, statusCode: number, body: Record<stri
 
 /**
  * Vercel Cron Job: GET /api/cron/purge-expired-images
- * Chạy lúc 00:00 giờ Việt Nam (17:00 UTC) hằng ngày để tự động xóa ảnh Cloudinary
- * và dọn sạch trường ảnh trên participations & appeals cho mọi sự kiện đã quá hạn 7 ngày.
- * Tuyệt đối không đụng chạm collection users hoặc Firebase Authentication.
+ * Chạy lúc 00:00 giờ Việt Nam (17:00 UTC) hằng ngày để tự động dọn ảnh 2 lớp trên Cloudinary
+ * (Lớp 1: public_id từ Firestore + Lớp 2: quét sạch thư mục con `actvn_events/${eventId}`),
+ * xóa trắng đường dẫn ảnh trên participations & appeals và đánh dấu `imagesPurgedAt`.
+ * - Tuyệt đối KHÔNG xóa sự kiện, KHÔNG làm mất điểm/trạng thái tham gia.
+ * - Tuyệt đối KHÔNG đụng chạm collection users hoặc Firebase Authentication.
  */
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
@@ -603,7 +465,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const accessToken = await getGoogleAccessToken(serviceAccount);
     const nowIso = new Date().toISOString();
 
-    // Truy vấn toàn bộ sự kiện có imagesExpireAt <= hiện tại (chỉ cần Single-Field Index mặc định)
+    // Truy vấn toàn bộ sự kiện có imagesExpireAt <= hiện tại (Single-Field Index mặc định)
     const expiredCandidates = await runFirestoreQuery({
       projectId: serviceAccount.projectId,
       databaseId,
@@ -636,7 +498,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     let deletedImages = 0;
     const errors: Array<{ eventId: string; error: string }> = [];
 
-    // Xử lý tuần tự từng sự kiện để đánh dấu imagesPurgedAt chắc chắn cho từng sự kiện hoàn tất
+    // Xử lý tuần tự từng sự kiện để đảm bảo xóa 2 lớp trên Cloudinary xong rồi mới dọn Firestore & đánh dấu imagesPurgedAt
     for (const eventDoc of eventsToPurge) {
       const eventId = eventDoc.name.split('/').pop() || eventDoc.name;
       try {
@@ -673,12 +535,12 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
           }),
         ]);
 
+        // Dọn sạch 2 lớp trên Cloudinary (Lớp 1: public_id từ Firestore + Lớp 2: quét sạch thư mục `actvn_events/${eventId}`)
         const publicIds = collectPublicIdsFromDocs(participationDocs, appealDocs);
-        if (publicIds.length > 0) {
-          const eventDeletedImages = await deleteCloudinaryPublicIdsInChunks(publicIds);
-          deletedImages += eventDeletedImages;
-        }
+        const purgeSummary = await purgeEventImagesOnCloudinary(eventId, publicIds);
+        deletedImages += purgeSummary.totalDeleted;
 
+        // Chỉ xóa trắng trường ảnh trên participations & appeals (giữ nguyên toàn bộ điểm & trạng thái)
         const firestoreWrites: Record<string, unknown>[] = [];
         for (const pDoc of participationDocs) {
           if (hasParticipationImageData(pDoc.fields)) {
@@ -698,7 +560,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
           writes: firestoreWrites,
         });
 
-        // Chỉ đánh dấu imagesPurgedAt sau khi đã xóa Cloudinary + dọn Firestore thành công
+        // Chỉ đánh dấu imagesPurgedAt sau khi đã dọn Cloudinary 2 lớp + dọn trường ảnh Firestore thành công
         await commitFirestoreWritesInBatches({
           projectId: serviceAccount.projectId,
           databaseId,

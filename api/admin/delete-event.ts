@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  chunkArray,
+  extractCloudinaryPublicIdFromUrl,
+  normalizeCloudinaryPublicId,
+  purgeEventImagesOnCloudinary,
+} from '../_lib/cloudinaryPurge.js';
 
 export const DEFAULT_FIRESTORE_DATABASE_ID =
   'ai-studio-actvnqunlskinimr-4a0743d9-29fa-4f1f-a015-7b79c3c85831';
@@ -15,7 +21,6 @@ const STUDENT_CODE_REGEX = /^[A-Z0-9_-]{2,32}$/;
 const ACTVN_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@actvn\.edu\.vn$/i;
 const MAX_DELETE_EVENT_IDS = 50;
 const MAX_BODY_BYTES = 64 * 1024;
-const CLOUDINARY_BATCH_SIZE = 100;
 const FIRESTORE_BATCH_SIZE = 400;
 
 export interface ServiceAccountCredentials {
@@ -103,53 +108,6 @@ export function normalizeDeleteEventIds(
   return { ok: true, eventIds };
 }
 
-function isValidActvnCloudinaryPublicId(publicId: unknown): publicId is string {
-  if (typeof publicId !== 'string') return false;
-  const trimmed = publicId.trim();
-  if (!trimmed.startsWith('actvn_events/')) return false;
-  if (trimmed.length < 15 || trimmed.length > 500) return false;
-  if (trimmed.includes('..') || trimmed.includes('//') || trimmed.includes('\\')) return false;
-  return /^actvn_events\/[a-zA-Z0-9_\-/]+$/.test(trimmed);
-}
-
-function extractCloudinaryPublicIdFromUrl(url: unknown): string | null {
-  if (typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    if (!parsed.hostname.toLowerCase().endsWith('cloudinary.com')) return null;
-
-    const uploadMarker = '/image/upload/';
-    const markerIdx = parsed.pathname.indexOf(uploadMarker);
-    if (markerIdx === -1) return null;
-
-    const decoded = decodeURIComponent(parsed.pathname.slice(markerIdx + uploadMarker.length));
-    const actvnIdx = decoded.indexOf('actvn_events/');
-    if (actvnIdx === -1) return null;
-
-    const withoutExt = decoded
-      .slice(actvnIdx)
-      .replace(/^\/+/, '')
-      .replace(/\.[a-zA-Z0-9]{2,5}$/, '');
-
-    return isValidActvnCloudinaryPublicId(withoutExt) ? withoutExt : null;
-  } catch {
-    return null;
-  }
-}
-
-function chunkItems<T>(items: T[], size: number): T[][] {
-  if (size <= 0 || items.length === 0) return [];
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
-  }
-  return chunks;
-}
-
 function readStringField(
   fields: Record<string, FirestoreValue> | undefined,
   key: string
@@ -181,8 +139,9 @@ function collectPublicIdsFromDocs(
 ): string[] {
   const unique = new Set<string>();
   const addCandidate = (value: string | null) => {
-    if (isValidActvnCloudinaryPublicId(value)) {
-      unique.add(value.trim());
+    const normalized = normalizeCloudinaryPublicId(value);
+    if (normalized) {
+      unique.add(normalized);
     }
   };
 
@@ -476,7 +435,7 @@ async function commitDeleteBatch(params: {
     projectId
   )}/databases/${encodeURIComponent(databaseId)}/documents:commit`;
 
-  const chunks = chunkItems(docNames, FIRESTORE_BATCH_SIZE);
+  const chunks = chunkArray(docNames, FIRESTORE_BATCH_SIZE);
   for (const chunk of chunks) {
     const writes = chunk.map((name) => ({ delete: name }));
     const response = await fetch(url, {
@@ -493,115 +452,6 @@ async function commitDeleteBatch(params: {
       throw new Error(data.error?.message || `Lỗi xóa batch Firestore (HTTP ${response.status}).`);
     }
   }
-}
-
-async function destroyCloudinarySingle(params: {
-  cloudName: string;
-  apiKey: string;
-  apiSecret: string;
-  publicId: string;
-}): Promise<boolean> {
-  const { cloudName, apiKey, apiSecret, publicId } = params;
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = crypto
-    .createHash('sha1')
-    .update(`public_id=${publicId}&timestamp=${timestamp}${apiSecret}`)
-    .digest('hex');
-
-  const formParams = new URLSearchParams();
-  formParams.append('public_id', publicId);
-  formParams.append('timestamp', String(timestamp));
-  formParams.append('api_key', apiKey);
-  formParams.append('signature', signature);
-
-  const response = await fetch(
-    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: formParams.toString(),
-    }
-  );
-
-  const data = (await response.json().catch(() => ({}))) as {
-    result?: string;
-    error?: { message?: string };
-  };
-
-  if (response.ok && (data.result === 'ok' || data.result === 'not found')) {
-    return data.result === 'ok';
-  }
-  throw new Error(data.error?.message || `Cloudinary destroy thất bại cho ${publicId}.`);
-}
-
-async function deleteCloudinaryPublicIdsInChunks(publicIds: string[]): Promise<number> {
-  if (publicIds.length === 0) return 0;
-
-  const cloudName = (
-    process.env.VITE_CLOUDINARY_CLOUD_NAME ||
-    process.env.CLOUDINARY_CLOUD_NAME ||
-    ''
-  ).trim();
-  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
-
-  if (!cloudName || !apiKey || !apiSecret) {
-    throw new Error(
-      'Thiếu biến môi trường Cloudinary trên server (VITE_CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET).'
-    );
-  }
-
-  const basicAuth = Buffer.from(`${apiKey}:${apiSecret}`, 'utf8').toString('base64');
-  const chunks = chunkItems(publicIds, CLOUDINARY_BATCH_SIZE);
-  let deletedCount = 0;
-
-  for (const chunk of chunks) {
-    const formParams = new URLSearchParams();
-    for (const id of chunk) {
-      formParams.append('public_ids[]', id);
-    }
-
-    const adminDeleteUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(
-      cloudName
-    )}/resources/image/upload`;
-
-    const response = await fetch(adminDeleteUrl, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Basic ${basicAuth}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: formParams.toString(),
-    });
-
-    if (response.ok) {
-      const data = (await response.json().catch(() => ({}))) as {
-        deleted?: Record<string, string>;
-      };
-      if (data.deleted && typeof data.deleted === 'object') {
-        for (const status of Object.values(data.deleted)) {
-          if (status === 'deleted') {
-            deletedCount++;
-          }
-        }
-      } else {
-        deletedCount += chunk.length;
-      }
-      continue;
-    }
-
-    for (const id of chunk) {
-      const removed = await destroyCloudinarySingle({
-        cloudName,
-        apiKey,
-        apiSecret,
-        publicId: id,
-      });
-      if (removed) deletedCount++;
-    }
-  }
-
-  return deletedCount;
 }
 
 function sendJson(res: VercelLikeResponse, statusCode: number, body: Record<string, unknown>) {
@@ -668,7 +518,8 @@ async function parseJsonBody(req: VercelLikeRequest): Promise<Record<string, unk
 /**
  * Vercel Serverless Function: POST /api/admin/delete-event
  * Xác thực Firebase ID Token + quyền Admin trong users/{studentCode},
- * sau đó xóa sạch toàn bộ ảnh trên Cloudinary (<=100/đợt) và toàn bộ
+ * sau đó dọn sạch 2 lớp trên Cloudinary cho từng sự kiện (Lớp 1: public_id từ Firestore
+ * + Lớp 2: quét sạch thư mục con `actvn_events/${eventId}`), rồi xóa toàn bộ
  * participations, appeals, events trên Firestore (<=400/batch).
  * Tuyệt đối KHÔNG đụng chạm collection users hoặc Firebase Authentication.
  */
@@ -723,7 +574,9 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const { eventIds } = parsedIds;
     const allParticipationDocs: FirestoreRestDocument[] = [];
     const allAppealDocs: FirestoreRestDocument[] = [];
+    let deletedImages = 0;
 
+    // 1. Với từng sự kiện (hoặc từng buổi trong nhóm): thu thập public_id và dọn sạch 2 lớp trên Cloudinary
     for (const eventId of eventIds) {
       const [pDocs, aDocs] = await Promise.all([
         queryCollectionByEventId({
@@ -743,11 +596,11 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
       ]);
       allParticipationDocs.push(...pDocs);
       allAppealDocs.push(...aDocs);
-    }
 
-    // 1. Gom và xóa toàn bộ ảnh liên quan trên Cloudinary theo đợt tối đa 100 ảnh/lần
-    const publicIds = collectPublicIdsFromDocs(allParticipationDocs, allAppealDocs);
-    const deletedImages = await deleteCloudinaryPublicIdsInChunks(publicIds);
+      const eventPublicIds = collectPublicIdsFromDocs(pDocs, aDocs);
+      const purgeSummary = await purgeEventImagesOnCloudinary(eventId, eventPublicIds);
+      deletedImages += purgeSummary.totalDeleted;
+    }
 
     // 2. Xóa toàn bộ participations, appeals và events trên Firestore theo đợt tối đa 400/batch
     // Tuyệt đối không xóa hay sửa collection users hoặc Firebase Authentication

@@ -75,7 +75,11 @@ import {
   validateAndExtractActvnEmail,
 } from '../utils/logic';
 import { getServerNow } from '../utils/serverClock';
-import { collectAppealEvidencePublicIds } from '../utils/cloudinaryLifecycle';
+import {
+  collectAppealEvidencePublicIds,
+  normalizeCloudinaryPublicId,
+  resolveParticipationMilestonePublicId,
+} from '../utils/cloudinaryLifecycle';
 import {
   composeSessionEventTitle,
   generateEventGroupId,
@@ -3113,32 +3117,175 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Gọi Vercel Serverless Function POST /api/delete-photo kèm Firebase ID Token
-   * để xóa vĩnh viễn ảnh trên Cloudinary theo publicId
+   * Tải ảnh lên Cloudinary vào đúng thư mục con theo sự kiện `actvn_events/${eventId}`.
+   * - Gửi `folder: actvn_events/${eventId}` kèm `public_id: actvn_events/${eventId}/${fileBase}`.
+   * - Nếu Unsigned Upload Preset trên Cloudinary không cho phép truyền `public_id`, tự động thử lại
+   *   chỉ gửi `folder: actvn_events/${eventId}` và lưu nguyên văn `public_id` Cloudinary trả về.
    */
-  const deleteCloudinaryPhotoByPublicId = async (publicId: string | null | undefined) => {
-    if (!publicId || typeof publicId !== 'string') return;
-    const cleanPublicId = publicId.trim();
-    if (!cleanPublicId.startsWith('actvn_events/')) return;
+  const uploadImageToCloudinary = async (params: {
+    blobOrFile: Blob;
+    fileNameBase: string;
+    eventId: string;
+    missingConfigMessage: string;
+  }): Promise<{ secureUrl: string; publicId: string }> => {
+    const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
+    const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
+
+    if (!cloudName || !uploadPreset) {
+      console.warn(
+        'Cloudinary upload is not configured in this environment (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET).'
+      );
+      throw new Error(params.missingConfigMessage);
+    }
+
+    const cleanEventId = params.eventId.trim();
+    const folderPath = `actvn_events/${cleanEventId}`;
+    const desiredPublicId = `${folderPath}/${params.fileNameBase}`;
+    const uploadEndpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(
+      cloudName
+    )}/image/upload`;
+
+    const postUpload = async (includePublicId: boolean) => {
+      const formData = new FormData();
+      formData.append('file', params.blobOrFile, `${params.fileNameBase}.jpg`);
+      formData.append('upload_preset', uploadPreset);
+      formData.append('folder', folderPath);
+      if (includePublicId) {
+        formData.append('public_id', desiredPublicId);
+      }
+
+      const response = await fetch(uploadEndpoint, {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        secure_url?: string;
+        public_id?: string;
+        error?: { message?: string };
+      };
+
+      return { response, data };
+    };
+
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) return;
-      await fetch('/api/delete-photo', {
+      let attempt = await postUpload(true);
+
+      // Dự phòng tự động nếu unsigned preset không cho phép gửi tham số public_id
+      if (
+        !attempt.response.ok &&
+        attempt.response.status === 400 &&
+        /public_id/i.test(attempt.data.error?.message || '')
+      ) {
+        attempt = await postUpload(false);
+      }
+
+      if (!attempt.response.ok || !attempt.data.secure_url || !attempt.data.public_id) {
+        console.error(
+          'Cloudinary upload error:',
+          attempt.data.error?.message || attempt.data
+        );
+        throw new Error('Không thể tải ảnh lên máy chủ lưu trữ. Vui lòng thử lại.');
+      }
+
+      return {
+        secureUrl: attempt.data.secure_url,
+        publicId: attempt.data.public_id,
+      };
+    } catch (uploadErr: unknown) {
+      if (
+        uploadErr instanceof Error &&
+        uploadErr.message.startsWith('Không thể tải ảnh')
+      ) {
+        throw uploadErr;
+      }
+      console.error('Cloudinary request failed:', uploadErr);
+      throw new Error('Không thể kết nối máy chủ lưu trữ ảnh. Vui lòng thử lại.');
+    }
+  };
+
+  /**
+   * Gọi POST /api/delete-photo kèm Firebase ID Token theo cơ chế Xóa trước - Cập nhật sau (Delete-First):
+   * - Hỗ trợ xóa 1 ảnh hoặc xóa gộp nhiều ảnh (tối đa 20 ảnh) trong 1 request duy nhất.
+   * - Tuyệt đối KHÔNG nuốt lỗi: nếu HTTP không 2xx hoặc body.ok !== true thì ném lỗi tiếng Việt rõ ràng
+   *   để hủy cập nhật Firestore và cho phép Admin bấm thử lại.
+   */
+  const deleteCloudinaryPhotosStrict = async (rawPublicIds: Array<string | null | undefined>) => {
+    const normalizedIds = Array.from(
+      new Set(
+        rawPublicIds
+          .map((item) => normalizeCloudinaryPublicId(item))
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    if (normalizedIds.length === 0) return;
+
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) {
+      throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại rồi thử lại.');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch('/api/delete-photo', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ publicId: cleanPublicId }),
+        body: JSON.stringify(
+          normalizedIds.length === 1
+            ? { publicId: normalizedIds[0], publicIds: normalizedIds }
+            : { publicIds: normalizedIds }
+        ),
       });
     } catch {
-      // Bỏ qua lỗi mạng hoặc nếu ảnh đã xóa trước đó
+      throw new Error(
+        'Không thể kết nối máy chủ để xóa ảnh. Chưa cập nhật trạng thái từ chối — vui lòng thử lại.'
+      );
+    }
+
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || data.ok !== true) {
+      const sanitizedDetail = (data.error || '')
+        .replace(/cloudinary/gi, 'máy chủ lưu trữ ảnh')
+        .replace(/public_id|publicId/gi, 'mã ảnh')
+        .replace(/VITE_[A-Z0-9_]+/g, 'cấu hình máy chủ')
+        .replace(/internal/gi, 'hệ thống')
+        .trim();
+
+      if (response.status === 401) {
+        throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại rồi thử lại.');
+      }
+      if (response.status === 403) {
+        throw new Error(sanitizedDetail || 'Bạn không có quyền xóa ảnh này.');
+      }
+      throw new Error(
+        sanitizedDetail
+          ? `Xóa ảnh thất bại: ${sanitizedDetail} Chưa cập nhật trạng thái — vui lòng thử lại.`
+          : `Không thể xóa ảnh trên máy chủ lưu trữ (mã lỗi ${response.status}). Chưa cập nhật trạng thái — vui lòng thử lại.`
+      );
+    }
+  };
+
+  /**
+   * Xóa ảnh cũ mang tính dọn rác best-effort (chỉ dùng khi sinh viên tự gửi ảnh mới thay thế ảnh cũ).
+   */
+  const deleteCloudinaryPhotoBestEffort = async (publicId: string | null | undefined) => {
+    try {
+      await deleteCloudinaryPhotosStrict([publicId]);
+    } catch {
+      // Không chặn luồng nộp ảnh mới của sinh viên nếu ảnh cũ đã bị xóa trước đó
     }
   };
 
   /**
    * Sinh viên chụp ảnh trực tiếp (có Watermark & nén ~200–300KB, < 500KB)
-   * và upload lên Cloudinary (Unsigned Upload) + cập nhật Firestore (PHẦN 1)
+   * và upload lên Cloudinary (thư mục con actvn_events/${eventId}) + cập nhật Firestore
    */
   const submitStudentMilestonePhoto = async (params: {
     eventId: string;
@@ -3179,10 +3326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Ghi nhận public_id cũ nếu sinh viên đang chụp & gửi lại ảnh mới
-    const previousPublicId =
-      params.milestone === 'checkin'
-        ? existingPart.checkInPhotoPublicId || existingPart.checkInPhotoPath
-        : existingPart.checkOutPhotoPublicId || existingPart.checkOutPhotoPath;
+    const previousPublicId = resolveParticipationMilestonePublicId(existingPart, params.milestone);
 
     const randomHex = Array.from(
       typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
@@ -3233,54 +3377,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
-    const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
-
-    if (!cloudName || !uploadPreset) {
-      console.warn(
-        'Cloudinary upload is not configured in this environment (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET).'
-      );
-      throw new Error('Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại.');
-    }
-
-    let secureUrl = '';
-    let publicId = '';
-    try {
-      const formData = new FormData();
-      formData.append('file', params.blob, `${unpredictableFileBase}.jpg`);
-      formData.append('upload_preset', uploadPreset);
-      formData.append('folder', 'actvn_events/' + params.eventId);
-
-      const uploadResponse = await fetch(
-        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
-        {
-          method: 'POST',
-          body: formData,
-        }
-      );
-
-      const uploadData = (await uploadResponse.json().catch(() => ({}))) as {
-        secure_url?: string;
-        public_id?: string;
-        error?: { message?: string };
-      };
-
-      if (!uploadResponse.ok || !uploadData.secure_url || !uploadData.public_id) {
-        console.error('Cloudinary upload error:', uploadData.error?.message || uploadData);
-        throw new Error('LỖI !');
-      }
-
-      secureUrl = uploadData.secure_url;
-      publicId = uploadData.public_id;
-    } catch (uploadErr: unknown) {
-      console.error('Cloudinary request failed:', uploadErr);
-      throw new Error('LỖI !');
-    }
+    const { secureUrl, publicId } = await uploadImageToCloudinary({
+      blobOrFile: params.blob,
+      fileNameBase: unpredictableFileBase,
+      eventId: params.eventId,
+      missingConfigMessage: 'Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại.',
+    });
 
     // Nếu sinh viên đang gửi lại ảnh mới (trước đó đã có public_id cũ),
-    // sau khi upload ảnh mới thành công thì gọi ngầm /api/delete-photo để xóa ảnh cũ trên Cloudinary tránh rác dữ liệu
+    // sau khi upload ảnh mới thành công thì gọi ngầm /api/delete-photo để dọn ảnh cũ
     if (previousPublicId && previousPublicId !== publicId) {
-      void deleteCloudinaryPhotoByPublicId(previousPublicId);
+      void deleteCloudinaryPhotoBestEffort(previousPublicId);
     }
 
     try {
@@ -3312,9 +3419,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /**
    * Admin Duyệt hoặc Từ chối từng mốc ảnh Check-in / Check-out
-   * - Khi Từ chối: lấy idToken = await auth.currentUser?.getIdToken(), gọi POST /api/delete-photo
-   *   với publicId tương ứng để xóa vĩnh viễn ảnh lỗi khỏi Cloudinary, đồng thời cập nhật Firestore
-   *   xóa PhotoUrl và PhotoPublicId về null, đổi trạng thái mốc đó thành 'rejected' và tính lại điểm.
+   * - Cơ chế Xóa trước - Cập nhật sau (Delete-First): Khi Từ chối, bắt buộc gọi POST /api/delete-photo
+   *   xóa vĩnh viễn ảnh trên Cloudinary thành công trước; nếu lỗi thì hủy bỏ hoàn toàn (không sửa Firestore)
+   *   và trả lỗi rõ ràng để Admin thử lại.
    */
   const reviewStudentMilestonePhoto = async (params: {
     eventId: string;
@@ -3345,14 +3452,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextCoStatus: MilestoneReviewStatus =
       params.milestone === 'checkout' ? params.decision : currentCoStatus;
 
-    // Nếu Từ chối -> gọi POST /api/delete-photo để xóa vĩnh viễn ảnh lỗi khỏi Cloudinary
+    // Delete-First: nếu Từ chối -> xóa vật lý trên Cloudinary trước (hỗ trợ cả tách public_id dự phòng từ URL)
     if (params.decision === 'rejected' && !isDemoMode) {
-      const publicIdToDelete =
-        params.milestone === 'checkin'
-          ? existingPart.checkInPhotoPublicId || existingPart.checkInPhotoPath
-          : existingPart.checkOutPhotoPublicId || existingPart.checkOutPhotoPath;
+      const publicIdToDelete = resolveParticipationMilestonePublicId(
+        existingPart,
+        params.milestone
+      );
       if (publicIdToDelete) {
-        await deleteCloudinaryPhotoByPublicId(publicIdToDelete);
+        await deleteCloudinaryPhotosStrict([publicIdToDelete]);
       }
     }
 
@@ -3830,55 +3937,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return created;
     }
 
-    // Tái sử dụng đúng luồng tải ảnh Cloudinary hiện có của web
+    // Tải ảnh minh chứng phúc khảo vào đúng thư mục con `actvn_events/${targetEvent.id}`
     if (params.evidenceFiles.length > 0) {
-      const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
-      const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
-      if (!cloudName || !uploadPreset) {
-        console.warn(
-          'Cloudinary upload is not configured in this environment (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET).'
-        );
-        throw new Error(
-          'Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại. Bạn có thể gửi đơn không kèm ảnh.'
-        );
-      }
-
       for (let i = 0; i < params.evidenceFiles.length; i++) {
         const { file } = params.evidenceFiles[i];
         const randomPart = Math.random().toString(36).slice(2, 10);
-        const safeFileName = `appeal_${studentCode}_${params.attemptNumber}_${Date.now()}_${randomPart}.jpg`;
-        try {
-          const formData = new FormData();
-          formData.append('file', file, safeFileName);
-          formData.append('upload_preset', uploadPreset);
-          formData.append('folder', 'actvn_events/' + targetEvent.id);
+        const fileNameBase = `appeal_${studentCode}_${params.attemptNumber}_${Date.now()}_${randomPart}`;
+        const { secureUrl, publicId } = await uploadImageToCloudinary({
+          blobOrFile: file,
+          fileNameBase,
+          eventId: targetEvent.id,
+          missingConfigMessage:
+            'Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại. Bạn có thể gửi đơn không kèm ảnh.',
+        });
 
-          const uploadResponse = await fetch(
-            `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
-            {
-              method: 'POST',
-              body: formData,
-            }
-          );
-
-          const uploadData = (await uploadResponse.json().catch(() => ({}))) as {
-            secure_url?: string;
-            public_id?: string;
-            error?: { message?: string };
-          };
-
-          if (!uploadResponse.ok || !uploadData.secure_url || !uploadData.public_id) {
-            console.error('Cloudinary appeal upload error:', uploadData.error?.message || uploadData);
-            throw new Error('LỖI !');
-          }
-
-          evidencePhotoUrls.push(uploadData.secure_url.slice(0, 2000));
-          evidencePhotoPublicIds.push(uploadData.public_id.slice(0, 500));
-          evidencePhotoPaths.push(uploadData.public_id.slice(0, 500));
-        } catch (err) {
-          console.error('Cloudinary appeal upload failed:', err);
-          throw new Error('LỖI !');
-        }
+        evidencePhotoUrls.push(secureUrl.slice(0, 2000));
+        evidencePhotoPublicIds.push(publicId.slice(0, 500));
+        evidencePhotoPaths.push(publicId.slice(0, 500));
       }
     }
 
@@ -4010,9 +4085,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Admin Từ chối đơn Phúc khảo:
-   * - Xóa ngay ảnh minh chứng trên Cloudinary (nếu có) qua /api/delete-photo (bỏ qua lỗi nếu ảnh đã xóa)
-   * - Cập nhật appeals với status='rejected' và dọn trắng 3 mảng ảnh về [] (giữ nguyên participations gốc)
+   * Admin Từ chối đơn Phúc khảo (Cơ chế Xóa trước - Cập nhật sau / Delete-First):
+   * - Gọi 1 request duy nhất tới /api/delete-photo để xóa toàn bộ ảnh minh chứng trên Cloudinary trước.
+   * - Nếu Cloudinary báo lỗi -> hủy bỏ hoàn toàn (không sửa Firestore) để Admin có thể bấm thử lại.
+   * - Chỉ sau khi xóa Cloudinary thành công -> cập nhật status='rejected' và dọn trắng 3 mảng ảnh về [].
    */
   const rejectAppeal = async (params: {
     appealId: string;
@@ -4057,12 +4133,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    // Xóa vật lý toàn bộ ảnh minh chứng của đơn bị từ chối trên Cloudinary (bỏ qua lỗi nếu ảnh đã bị xóa trước đó)
+    // Delete-First: gom toàn bộ public_id (kể cả tách dự phòng từ URL) và xóa gộp trong 1 request duy nhất
     const publicIdsToDelete = collectAppealEvidencePublicIds(targetAppeal);
     if (publicIdsToDelete.length > 0) {
-      await Promise.allSettled(
-        publicIdsToDelete.map((publicId) => deleteCloudinaryPhotoByPublicId(publicId))
-      );
+      await deleteCloudinaryPhotosStrict(publicIdsToDelete);
     }
 
     try {

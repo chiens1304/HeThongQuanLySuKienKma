@@ -830,7 +830,10 @@ export const AdminAppealsPage: React.FC = () => {
                         }`}
                       >
                         {submitting
-                          ? 'Đang lưu...'
+                          ? decisionMode === 'reject' &&
+                            selectedAppeal.evidencePhotoUrls.length > 0
+                            ? 'Đang xóa ảnh...'
+                            : 'Đang lưu...'
                           : decisionMode === 'approve'
                           ? 'Xác nhận chấp nhận'
                           : 'Xác nhận từ chối'}
