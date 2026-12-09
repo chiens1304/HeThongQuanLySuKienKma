@@ -105,6 +105,41 @@ export interface ParticipationDoc {
   reviewedAt: Timestamp | Date | null;
 }
 
+export type AppealCategory =
+  | 'missing_checkin_checkout'
+  | 'wrong_attendance_level'
+  | 'photo_rejected'
+  | 'wrong_points'
+  | 'other';
+
+export type AppealStatus = 'pending' | 'approved' | 'rejected';
+
+/**
+ * 5. appeals/{eventId}_{studentCode}_{attemptNumber}
+ */
+export interface AppealDoc {
+  id: string; // `${eventId}_${studentCode}_${attemptNumber}`
+  eventId: string;
+  semesterId: string;
+  eventTitle: string;
+  studentCode: string;
+  fullName: string;
+  className: string;
+  attemptNumber: 1 | 2;
+  category: AppealCategory;
+  reason: string;
+  evidencePhotoUrls: string[];
+  evidencePhotoPublicIds: string[];
+  evidencePhotoPaths: string[];
+  status: AppealStatus;
+  adminResponse: string | null;
+  resolvedAttendanceLevel: AttendanceLevel | null;
+  resolvedEarnedPoints: number | null;
+  reviewedBy: string | null;
+  reviewedAt: Timestamp | Date | null;
+  createdAt: Timestamp | Date | null;
+}
+
 /**
  * Dữ liệu dòng đọc từ file Excel khi Import (Preview trước khi lưu)
  */

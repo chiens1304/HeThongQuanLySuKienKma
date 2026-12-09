@@ -10,6 +10,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  FileText,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -21,7 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
+import { AppealDoc, EventDoc, EventStatus, ParticipationDoc } from '../../types/models';
 import {
   getSessionDisplayLabel,
   groupEventsByGroupId,
@@ -50,8 +51,15 @@ import {
   enqueueFloatingBanners,
   removeFloatingBannerByKey,
 } from '../../utils/notificationBannerStack';
+import {
+  APPEAL_STATUS_LABELS,
+  collectAppealNotificationCandidates,
+  evaluateStudentEventAppealState,
+  formatShortDeadlineVN,
+} from '../../utils/appeals';
 import { useServerClock } from '../../utils/serverClock';
 import { CameraCaptureModal, CapturedWatermarkPhoto } from './CameraCaptureModal';
+import { StudentAppealModal, StudentAppealModalState } from './StudentAppealModal';
 import { StudentNotificationBanners } from './StudentNotificationBanners';
 
 type StudentTab = 'events' | 'points' | 'notifications' | 'profile';
@@ -72,10 +80,12 @@ export const StudentPortal: React.FC = () => {
     setSelectedSemesterId,
     events,
     participations,
+    appeals,
     setViewMode,
     registerForEvent,
     registerForEvents,
     submitStudentMilestonePhoto,
+    submitStudentAppeal,
     changePasswordOnWeb,
     logout,
   } = useApp();
@@ -110,6 +120,7 @@ export const StudentPortal: React.FC = () => {
     title: string;
     timestamp: string;
   } | null>(null);
+  const [appealModalState, setAppealModalState] = useState<StudentAppealModalState | null>(null);
 
   // State đổi mật khẩu trực tiếp trên web
   const [currentPassword, setCurrentPassword] = useState('');
@@ -157,11 +168,44 @@ export const StudentPortal: React.FC = () => {
     return map;
   }, [myParticipations]);
 
+  const myAppeals = useMemo(() => {
+    return appeals
+      .filter((a) => a.studentCode === studentCode && Boolean(myParticipationByEventId[a.eventId]))
+      .sort((a, b) => {
+        const da = toDateObject(a.createdAt)?.getTime() || 0;
+        const db = toDateObject(b.createdAt)?.getTime() || 0;
+        if (db !== da) return db - da;
+        return b.attemptNumber - a.attemptNumber;
+      });
+  }, [appeals, studentCode, myParticipationByEventId]);
+
+  const myAppealsByEventId = useMemo(() => {
+    const map: Record<string, AppealDoc[]> = {};
+    myAppeals.forEach((a) => {
+      if (!map[a.eventId]) map[a.eventId] = [];
+      map[a.eventId].push(a);
+    });
+    return map;
+  }, [myAppeals]);
+
+  const semesterAppeals = useMemo(
+    () =>
+      myAppeals.filter((a) => !selectedSemesterId || a.semesterId === selectedSemesterId),
+    [myAppeals, selectedSemesterId]
+  );
+
   const notifSyncBucket = Math.floor(serverNow.getTime() / 5000);
 
   useEffect(() => {
     if (!studentCode) return;
     setWebNotifications((prev) => {
+      const existingKeys = new Set(prev.map((item) => item.key));
+      const appealCandidates = collectAppealNotificationCandidates({
+        appeals: myAppeals,
+        eventsById,
+        alreadyNotifiedKeys: existingKeys,
+        now: serverNow,
+      });
       const synced = syncStudentWebNotifications({
         studentCode,
         events,
@@ -169,6 +213,7 @@ export const StudentPortal: React.FC = () => {
         currentSemesterId: selectedSemesterId,
         existingItems: prev,
         now: serverNow,
+        extraCandidates: appealCandidates,
       });
       if (synced.hasNewItems || synced.items !== prev) {
         return synced.items;
@@ -176,7 +221,7 @@ export const StudentPortal: React.FC = () => {
       return prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studentCode, events, myParticipations, selectedSemesterId, notifSyncBucket]);
+  }, [studentCode, events, eventsById, myParticipations, myAppeals, selectedSemesterId, notifSyncBucket]);
 
   const unreadNotifications = useMemo(
     () => webNotifications.filter((item) => !item.isRead),
@@ -361,6 +406,150 @@ export const StudentPortal: React.FC = () => {
       toneClass: 'text-[#9A3412] font-medium',
       icon: <Calendar className="w-4 h-4 text-[#9A3412] shrink-0" />,
     };
+  };
+
+  const openSubmitAppealModal = (evt: EventDoc, attemptNumber: 1 | 2) => {
+    const myPart = myParticipationByEventId[evt.id];
+    if (!myPart) return;
+    const appealEval = evaluateStudentEventAppealState({
+      event: evt,
+      participation: myPart,
+      eventAppeals: myAppealsByEventId[evt.id] || [],
+      now: serverNow,
+    });
+    setAppealModalState({
+      mode: 'submit',
+      event: evt,
+      participation: myPart,
+      attemptNumber,
+      attempt1Appeal: appealEval.attempt1Appeal,
+      deadline: appealEval.deadline,
+    });
+  };
+
+  const openViewAppealModal = (evt: EventDoc, appeal: AppealDoc) => {
+    const myPart = myParticipationByEventId[evt.id];
+    if (!myPart) return;
+    const appealEval = evaluateStudentEventAppealState({
+      event: evt,
+      participation: myPart,
+      eventAppeals: myAppealsByEventId[evt.id] || [],
+      now: serverNow,
+    });
+    setAppealModalState({
+      mode: 'view',
+      event: evt,
+      participation: myPart,
+      appeal,
+      attempt1Appeal: appealEval.attempt1Appeal,
+      canResubmitAttempt2: appealEval.actionState === 'can_submit_2',
+      deadline: appealEval.deadline,
+    });
+  };
+
+  const renderCardAppealBar = (evt: EventDoc) => {
+    const myPart = myParticipationByEventId[evt.id];
+    if (!myPart) return null;
+
+    const appealEval = evaluateStudentEventAppealState({
+      event: evt,
+      participation: myPart,
+      eventAppeals: myAppealsByEventId[evt.id] || [],
+      now: serverNow,
+    });
+
+    if (appealEval.actionState === 'hidden') return null;
+
+    return (
+      <div className="px-4 py-2.5 bg-[#FAF7F5]/80 border-t border-[#EFE6E0] flex flex-wrap items-center justify-between gap-2 text-xs">
+        {appealEval.actionState === 'can_submit_1' && (
+          <>
+            <span className="font-mono text-[11px] text-[#9A3412]">
+              Hạn phúc khảo: {formatShortDeadlineVN(appealEval.deadline)}
+            </span>
+            <button
+              type="button"
+              onClick={() => openSubmitAppealModal(evt, 1)}
+              className="min-h-[34px] px-3 py-1 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Phúc khảo
+            </button>
+          </>
+        )}
+
+        {appealEval.actionState === 'pending' && appealEval.latestAppeal && (
+          <>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#B45309]">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>Đang phúc khảo (Lần {appealEval.latestAppeal.attemptNumber}/2)</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => openViewAppealModal(evt, appealEval.latestAppeal!)}
+              className="min-h-[34px] px-3 py-1 bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#B45309] border border-[#FDE68A] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Xem đơn
+            </button>
+          </>
+        )}
+
+        {appealEval.actionState === 'approved' && appealEval.latestAppeal && (
+          <>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#15803D]">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Đã chấp nhận</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => openViewAppealModal(evt, appealEval.latestAppeal!)}
+              className="min-h-[34px] px-3 py-1 bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D] border border-[#BBF7D0] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Xem đơn
+            </button>
+          </>
+        )}
+
+        {appealEval.actionState === 'can_submit_2' && appealEval.latestAppeal && (
+          <>
+            <span className="font-mono text-[11px] text-[#DC2626]">
+              Từ chối Lần 1 · Hạn: {formatShortDeadlineVN(appealEval.deadline)}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openViewAppealModal(evt, appealEval.latestAppeal!)}
+                className="min-h-[34px] px-2.5 py-1 bg-[#FFFFFF] hover:bg-[#FAF7F5] text-[#57534E] border border-[#E7E5E4] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Xem
+              </button>
+              <button
+                type="button"
+                onClick={() => openSubmitAppealModal(evt, 2)}
+                className="min-h-[34px] px-3 py-1 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Phúc khảo lại (Lần 2)
+              </button>
+            </div>
+          </>
+        )}
+
+        {appealEval.actionState === 'rejected_final' && appealEval.latestAppeal && (
+          <>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#DC2626]">
+              <XCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Đã từ chối</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => openViewAppealModal(evt, appealEval.latestAppeal!)}
+              className="min-h-[34px] px-3 py-1 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Xem đơn
+            </button>
+          </>
+        )}
+      </div>
+    );
   };
 
   const handleRegisterSelectedEvent = async (eventId: string) => {
@@ -612,46 +801,51 @@ export const StudentPortal: React.FC = () => {
                     );
 
                     return (
-                      <button
+                      <div
                         key={`reg_${evt.id}`}
-                        type="button"
-                        onClick={() => {
-                          setRegisterError(null);
-                          setRegisterSuccess(null);
-                          setSelectedEvent(evt);
-                        }}
-                        className="w-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/80 border border-[#FECACA] shadow-xs rounded-2xl p-4 transition-colors cursor-pointer block"
+                        className="bg-[#FFFFFF] border border-[#FECACA] shadow-xs rounded-2xl overflow-hidden"
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <h3 className="text-sm font-bold text-[#1C1917] leading-snug">
-                            {evt.title}
-                          </h3>
-                          <span className="tabular-nums text-xs font-bold text-[#15803D] shrink-0">
-                            +{formatPoints(studentMaxPoints)} điểm
-                          </span>
-                        </div>
-
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
-                          <span className="font-mono tabular-nums">
-                            {formatDateVN(evt.eventDate, true)}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className={`font-semibold ${statusMeta.colorClass}`}>
-                            {statusMeta.text}
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 pt-2.5 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-1.5">
-                            {personalState.icon}
-                            <span className={personalState.toneClass}>{personalState.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisterError(null);
+                            setRegisterSuccess(null);
+                            setSelectedEvent(evt);
+                          }}
+                          className="w-full text-left hover:bg-[#FAF7F5]/80 p-4 transition-colors cursor-pointer block"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="text-sm font-bold text-[#1C1917] leading-snug">
+                              {evt.title}
+                            </h3>
+                            <span className="tabular-nums text-xs font-bold text-[#15803D] shrink-0">
+                              +{formatPoints(studentMaxPoints)} điểm
+                            </span>
                           </div>
-                          <span className="text-[#DC2626] flex items-center gap-0.5 font-semibold">
-                            <span>Điểm danh</span>
-                            <ChevronRight className="w-4 h-4" />
-                          </span>
-                        </div>
-                      </button>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
+                            <span className="font-mono tabular-nums">
+                              {formatDateVN(evt.eventDate, true)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className={`font-semibold ${statusMeta.colorClass}`}>
+                              {statusMeta.text}
+                            </span>
+                          </div>
+
+                          <div className="mt-2.5 pt-2.5 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-1.5">
+                              {personalState.icon}
+                              <span className={personalState.toneClass}>{personalState.label}</span>
+                            </div>
+                            <span className="text-[#DC2626] flex items-center gap-0.5 font-semibold">
+                              <span>Điểm danh</span>
+                              <ChevronRight className="w-4 h-4" />
+                            </span>
+                          </div>
+                        </button>
+                        {renderCardAppealBar(evt)}
+                      </div>
                     );
                   })}
                 </div>
@@ -681,46 +875,51 @@ export const StudentPortal: React.FC = () => {
                     );
 
                     return (
-                      <button
+                      <div
                         key={evt.id}
-                        type="button"
-                        onClick={() => {
-                          setRegisterError(null);
-                          setRegisterSuccess(null);
-                          setSelectedEvent(evt);
-                        }}
-                        className="w-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/80 border border-[#EFE6E0] shadow-xs rounded-2xl p-4 transition-colors cursor-pointer block"
+                        className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden"
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <h2 className="text-base font-bold text-[#1C1917] leading-snug">
-                            {evt.title}
-                          </h2>
-                          <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
-                            +{formatPoints(studentMaxPoints)} điểm
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
-                          <span className="font-mono tabular-nums">
-                            {formatDateVN(evt.eventDate, true)}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className={`font-semibold ${statusMeta.colorClass}`}>
-                            {statusMeta.text}
-                          </span>
-                        </div>
-
-                        <div className="mt-3 pt-3 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-1.5">
-                            {personalState.icon}
-                            <span className={personalState.toneClass}>{personalState.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisterError(null);
+                            setRegisterSuccess(null);
+                            setSelectedEvent(evt);
+                          }}
+                          className="w-full text-left hover:bg-[#FAF7F5]/80 p-4 transition-colors cursor-pointer block"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <h2 className="text-base font-bold text-[#1C1917] leading-snug">
+                              {evt.title}
+                            </h2>
+                            <span className="tabular-nums text-sm font-bold text-[#15803D] shrink-0">
+                              +{formatPoints(studentMaxPoints)} điểm
+                            </span>
                           </div>
-                          <span className="text-[#78716C] flex items-center gap-0.5 font-medium">
-                            <span>Chi tiết</span>
-                            <ChevronRight className="w-4 h-4" />
-                          </span>
-                        </div>
-                      </button>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#78716C]">
+                            <span className="font-mono tabular-nums">
+                              {formatDateVN(evt.eventDate, true)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className={`font-semibold ${statusMeta.colorClass}`}>
+                              {statusMeta.text}
+                            </span>
+                          </div>
+
+                          <div className="mt-3 pt-3 border-t border-[#EFE6E0] flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-1.5">
+                              {personalState.icon}
+                              <span className={personalState.toneClass}>{personalState.label}</span>
+                            </div>
+                            <span className="text-[#78716C] flex items-center gap-0.5 font-medium">
+                              <span>Chi tiết</span>
+                              <ChevronRight className="w-4 h-4" />
+                            </span>
+                          </div>
+                        </button>
+                        {renderCardAppealBar(evt)}
+                      </div>
                     );
                   }
 
@@ -896,6 +1095,66 @@ export const StudentPortal: React.FC = () => {
                 })}
               </div>
             )}
+
+            {/* Đơn phúc khảo đã gửi trong học kỳ */}
+            {semesterAppeals.length > 0 && (
+              <section
+                aria-label="Đơn phúc khảo"
+                className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden"
+              >
+                <div className="px-4 py-3 border-b border-[#EFE6E0] flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#DC2626]" />
+                    <h2 className="text-sm font-bold text-[#1C1917]">Đơn phúc khảo</h2>
+                  </div>
+                  <span className="text-xs text-[#78716C] tabular-nums">
+                    {semesterAppeals.length} đơn
+                  </span>
+                </div>
+                <div className="divide-y divide-[#EFE6E0]">
+                  {semesterAppeals.map((appeal) => {
+                    const evt = eventsById[appeal.eventId];
+                    const statusBadgeClass =
+                      appeal.status === 'approved'
+                        ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : appeal.status === 'rejected'
+                        ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                        : 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]';
+
+                    return (
+                      <button
+                        key={appeal.id}
+                        type="button"
+                        onClick={() => evt && openViewAppealModal(evt, appeal)}
+                        className="w-full text-left px-4 py-3 hover:bg-[#FAF7F5] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#1C1917] truncate">
+                            {evt?.title || appeal.eventTitle}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
+                            <span>Lần {appeal.attemptNumber}/2</span>
+                            {appeal.adminResponse && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate max-w-[200px] sm:max-w-[320px]">
+                                  {appeal.adminResponse}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold shrink-0 ${statusBadgeClass}`}
+                        >
+                          {APPEAL_STATUS_LABELS[appeal.status]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -993,6 +1252,63 @@ export const StudentPortal: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Mục theo dõi Đơn phúc khảo trong Tab Điểm rèn luyện */}
+            {semesterAppeals.length > 0 && (
+              <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl overflow-hidden">
+                <div className="px-4 py-3.5 border-b border-[#EFE6E0] flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#DC2626]" />
+                    <h2 className="text-sm font-bold text-[#1C1917]">Đơn phúc khảo</h2>
+                  </div>
+                  <span className="text-xs text-[#78716C] tabular-nums">
+                    {semesterAppeals.length} đơn
+                  </span>
+                </div>
+                <div className="divide-y divide-[#EFE6E0]">
+                  {semesterAppeals.map((appeal) => {
+                    const evt = eventsById[appeal.eventId];
+                    const statusBadgeClass =
+                      appeal.status === 'approved'
+                        ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]'
+                        : appeal.status === 'rejected'
+                        ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                        : 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]';
+
+                    return (
+                      <button
+                        key={`pts_appeal_${appeal.id}`}
+                        type="button"
+                        onClick={() => evt && openViewAppealModal(evt, appeal)}
+                        className="w-full text-left px-4 py-3.5 hover:bg-[#FAF7F5] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#1C1917] truncate">
+                            {evt?.title || appeal.eventTitle}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
+                            <span>Lần {appeal.attemptNumber}/2</span>
+                            {appeal.adminResponse && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate max-w-[200px] sm:max-w-[320px]">
+                                  {appeal.adminResponse}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold shrink-0 ${statusBadgeClass}`}
+                        >
+                          {APPEAL_STATUS_LABELS[appeal.status]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1713,6 +2029,22 @@ export const StudentPortal: React.FC = () => {
                   )}
                 </div>
 
+                {/* 3. KHỐI PHÚC KHẢO (CHỈ HIỆN VỚI SINH VIÊN ĐÃ ĐĂNG KÝ KHI SỰ KIỆN ĐÃ CHỐT) */}
+                {(() => {
+                  if (!myPart) return null;
+                  const detailAppealBar = renderCardAppealBar(activeEvt);
+                  if (!detailAppealBar) return null;
+                  return (
+                    <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 flex items-center gap-2 text-xs font-bold text-[#1C1917]">
+                        <FileText className="w-4 h-4 text-[#DC2626] shrink-0" />
+                        <span>3. Phúc khảo</span>
+                      </div>
+                      {detailAppealBar}
+                    </div>
+                  );
+                })()}
+
                 <div>
                   <h3 className="text-xs font-bold text-[#1C1917] mb-1.5">
                     Nội dung & Yêu cầu sự kiện
@@ -1740,6 +2072,29 @@ export const StudentPortal: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Modal Phúc khảo (Gửi mới / Xem chi tiết đơn) */}
+      {appealModalState && (
+        <StudentAppealModal
+          modalState={appealModalState}
+          onClose={() => setAppealModalState(null)}
+          onSubmitAppeal={submitStudentAppeal}
+          onSwitchToAttempt2={
+            appealModalState.canResubmitAttempt2
+              ? () =>
+                  setAppealModalState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          mode: 'submit',
+                          attemptNumber: 2,
+                        }
+                      : null
+                  )
+              : undefined
+          }
+        />
+      )}
 
       {/* Modal Chụp ảnh Camera trực tiếp với Watermark & Xem lại trước khi gửi */}
       {cameraModalState && (

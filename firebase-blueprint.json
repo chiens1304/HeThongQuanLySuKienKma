@@ -360,6 +360,138 @@
         "source",
         "status"
       ]
+    },
+    "Appeal": {
+      "title": "Appeal",
+      "description": "Đơn phúc khảo điểm và trạng thái tham gia sự kiện (ID: {eventId}_{studentCode}_{attemptNumber})",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "description": "ID buổi sự kiện phúc khảo",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "semesterId": {
+          "type": "string",
+          "description": "ID học kỳ của sự kiện",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventTitle": {
+          "type": "string",
+          "description": "Tên sự kiện/buổi tại thời điểm gửi đơn",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "studentCode": {
+          "type": "string",
+          "description": "Mã sinh viên viết hoa",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Họ và tên sinh viên",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "description": "Lớp quản lý của sinh viên",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "attemptNumber": {
+          "type": "number",
+          "description": "Lần gửi phúc khảo (1 hoặc 2)"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "missing_checkin_checkout",
+            "wrong_attendance_level",
+            "photo_rejected",
+            "wrong_points",
+            "other"
+          ],
+          "description": "Loại vấn đề phúc khảo"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Lý do phúc khảo của sinh viên",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "evidencePhotoUrls": {
+          "type": "array",
+          "description": "Danh sách URL ảnh minh chứng (tối đa 2 ảnh)"
+        },
+        "evidencePhotoPublicIds": {
+          "type": "array",
+          "description": "Danh sách Cloudinary public_id ảnh minh chứng (tối đa 2 ảnh)"
+        },
+        "evidencePhotoPaths": {
+          "type": "array",
+          "description": "Danh sách đường dẫn ảnh minh chứng (tối đa 2 ảnh)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Trạng thái xử lý đơn phúc khảo"
+        },
+        "adminResponse": {
+          "type": "string",
+          "description": "Phản hồi của quản trị viên",
+          "maxLength": 1000
+        },
+        "resolvedAttendanceLevel": {
+          "type": "string",
+          "enum": ["none", "half", "full"],
+          "description": "Mức độ tham gia sau khi duyệt phúc khảo"
+        },
+        "resolvedEarnedPoints": {
+          "type": "number",
+          "description": "Điểm rèn luyện sau khi duyệt phúc khảo"
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Mã Admin xử lý đơn",
+          "maxLength": 64
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm Admin xử lý (serverTimestamp)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm sinh viên gửi đơn (serverTimestamp)"
+        }
+      },
+      "required": [
+        "eventId",
+        "semesterId",
+        "eventTitle",
+        "studentCode",
+        "fullName",
+        "className",
+        "attemptNumber",
+        "category",
+        "reason",
+        "evidencePhotoUrls",
+        "status",
+        "adminResponse",
+        "resolvedAttendanceLevel",
+        "resolvedEarnedPoints",
+        "reviewedBy",
+        "reviewedAt",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -378,6 +510,10 @@
     "/participations/{participationId}": {
       "schema": { "$ref": "#/entities/Participation" },
       "description": "Danh sách bản ghi tham gia sự kiện ({eventId}_{studentCode})"
+    },
+    "/appeals/{appealId}": {
+      "schema": { "$ref": "#/entities/Appeal" },
+      "description": "Danh sách đơn phúc khảo ({eventId}_{studentCode}_{attemptNumber})"
     }
   }
 }

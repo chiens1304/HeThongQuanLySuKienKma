@@ -2,10 +2,35 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const cloudinaryCloudName = (
+    env.VITE_CLOUDINARY_CLOUD_NAME ||
+    process.env.VITE_CLOUDINARY_CLOUD_NAME ||
+    env.CLOUDINARY_CLOUD_NAME ||
+    process.env.CLOUDINARY_CLOUD_NAME ||
+    ''
+  ).trim();
+  const cloudinaryUploadPreset = (
+    env.VITE_CLOUDINARY_UPLOAD_PRESET ||
+    process.env.VITE_CLOUDINARY_UPLOAD_PRESET ||
+    env.CLOUDINARY_UPLOAD_PRESET ||
+    process.env.CLOUDINARY_UPLOAD_PRESET ||
+    ''
+  ).trim();
+
+  const define: Record<string, string> = {};
+  if (cloudinaryCloudName) {
+    define['import.meta.env.VITE_CLOUDINARY_CLOUD_NAME'] = JSON.stringify(cloudinaryCloudName);
+  }
+  if (cloudinaryUploadPreset) {
+    define['import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET'] = JSON.stringify(cloudinaryUploadPreset);
+  }
+
   return {
+    ...(Object.keys(define).length > 0 ? {define} : {}),
     plugins: [
       react(),
       tailwindcss(),

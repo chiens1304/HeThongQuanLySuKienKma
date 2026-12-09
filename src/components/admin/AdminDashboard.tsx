@@ -1,18 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Calendar, Eye, LogOut, Menu, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, Eye, FileCheck2, LogOut, Menu, Users, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { AdminAppealsPage } from './AdminAppealsPage';
 import { AdminSemestersEvents } from './AdminSemestersEvents';
 import { AdminUsersRoles } from './AdminUsersRoles';
 
-type AdminSection = 'events' | 'users';
+type AdminSection = 'events' | 'appeals' | 'users';
 
 const MIN_SIDEBAR_WIDTH = 240;
 const MAX_SIDEBAR_WIDTH = 420;
 const DEFAULT_SIDEBAR_WIDTH = 288;
 
 export const AdminDashboard: React.FC = () => {
-  const { currentUser, setViewMode, logout } = useApp();
+  const { currentUser, appeals, setViewMode, logout } = useApp();
   const [activeSection, setActiveSection] = useState<AdminSection>('events');
+
+  const pendingAppealsCount = useMemo(
+    () => appeals.filter((a) => a.status === 'pending').length,
+    [appeals]
+  );
 
   // Trạng thái đóng/mở menu kéo ngang thống nhất cho cả Laptop/PC, Tablet và Điện thoại
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
@@ -20,16 +26,22 @@ export const AdminDashboard: React.FC = () => {
   const [isResizing, setIsResizing] = useState<boolean>(false);
   const touchStartXRef = useRef<number | null>(null);
 
-  // PHẦN 2.1: Đổi tên "Học kỳ & Sự kiện" thành "Quản trị sự kiện" và gỡ bỏ hoàn toàn "Import Excel" & "Cập nhật thủ công" khỏi thanh menu bên trái
   const navItems: {
     id: AdminSection;
     label: string;
     icon: React.ReactNode;
+    badgeCount?: number;
   }[] = [
     {
       id: 'events',
       label: 'Quản trị sự kiện',
       icon: <Calendar className="w-5 h-5 shrink-0" />,
+    },
+    {
+      id: 'appeals',
+      label: 'Phúc khảo',
+      icon: <FileCheck2 className="w-5 h-5 shrink-0" />,
+      badgeCount: pendingAppealsCount,
     },
     {
       id: 'users',
@@ -179,9 +191,17 @@ export const AdminDashboard: React.FC = () => {
                   }`}
                 >
                   {item.icon}
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs leading-tight truncate">{item.label}</div>
                   </div>
+                  {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                    <span
+                      aria-label={`${item.badgeCount} đơn chờ xử lý`}
+                      className="min-w-[20px] h-5 px-1.5 rounded-md bg-[#DC2626] text-white font-mono text-[11px] font-bold inline-flex items-center justify-center shrink-0"
+                    >
+                      {item.badgeCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -255,9 +275,17 @@ export const AdminDashboard: React.FC = () => {
               onClick={() => setIsMenuOpen(true)}
               title="Mở menu điều hướng"
               aria-label="Mở menu điều hướng"
-              className="w-10 h-10 rounded-xl btn-header-glass inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="relative w-10 h-10 rounded-xl btn-header-glass inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
+              {pendingAppealsCount > 0 && (
+                <span
+                  aria-label={`${pendingAppealsCount} đơn phúc khảo chờ xử lý`}
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-[#DC2626] font-mono text-[10px] font-bold flex items-center justify-center shadow-xs"
+                >
+                  {pendingAppealsCount}
+                </span>
+              )}
             </button>
 
             <div className="w-9 h-9 rounded-full bg-white/95 p-1 flex items-center justify-center shrink-0">
@@ -281,6 +309,7 @@ export const AdminDashboard: React.FC = () => {
         {/* Nội dung phân hệ đang chọn */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           {activeSection === 'events' && <AdminSemestersEvents />}
+          {activeSection === 'appeals' && <AdminAppealsPage />}
           {activeSection === 'users' && <AdminUsersRoles />}
         </main>
       </div>

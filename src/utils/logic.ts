@@ -1186,7 +1186,8 @@ export interface StudentWebNotificationItem {
     | 'checkin_open'
     | 'checkout_open'
     | 'milestone_review'
-    | 'default_password';
+    | 'default_password'
+    | 'appeal_result';
   createdAt: number;
   isRead: boolean;
 }
@@ -1603,6 +1604,13 @@ export function syncStudentWebNotifications(params: {
   currentSemesterId: string;
   existingItems?: StudentWebNotificationItem[];
   isDefaultPassword?: boolean;
+  extraCandidates?: Array<{
+    key: string;
+    eventId: string;
+    title: string;
+    body: string;
+    category: StudentWebNotificationItem['category'];
+  }>;
   now?: Date;
 }): {
   items: StudentWebNotificationItem[];
@@ -1631,13 +1639,24 @@ export function syncStudentWebNotifications(params: {
 
   const existingKeys = new Set(baseItems.map((i) => i.key));
 
-  const newCandidates = collectBrowserNotificationCandidates({
+  const baseCandidates = collectBrowserNotificationCandidates({
     events,
     myParticipations,
     currentSemesterId,
     alreadyNotifiedKeys: existingKeys,
     now,
   });
+
+  const extraFiltered = (params.extraCandidates || []).filter(
+    (c) => !existingKeys.has(c.key)
+  );
+  const newCandidates: Array<{
+    key: string;
+    eventId: string;
+    title: string;
+    body: string;
+    category: StudentWebNotificationItem['category'];
+  }> = [...extraFiltered, ...baseCandidates];
 
   const nowMs = now.getTime();
   const prepended: StudentWebNotificationItem[] = [];

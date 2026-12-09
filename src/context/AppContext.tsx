@@ -29,6 +29,9 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase/config';
 import {
+  AppealCategory,
+  AppealDoc,
+  AppealStatus,
   AttendanceLevel,
   EventDoc,
   EventStatus,
@@ -39,6 +42,14 @@ import {
   UserDoc,
   UserRole,
 } from '../types/models';
+import {
+  buildAppealDocId,
+  buildApproveAppealParticipationPatch,
+  HalfMissingMilestone,
+  isEventWithinAppealWindow,
+  MAX_APPEAL_EVIDENCE_PHOTOS,
+  MAX_APPEAL_REASON_LENGTH,
+} from '../utils/appeals';
 import {
   canAdminToggleRole,
   chunkList,
@@ -100,6 +111,7 @@ interface AppContextValue {
   events: EventDoc[];
   users: UserDoc[];
   participations: ParticipationDoc[];
+  appeals: AppealDoc[];
   // Email/Password Auth Actions
   loginWithEmailPassword: (email: string, password: string) => Promise<void>;
   registerWithEmailPassword: (params: {
@@ -260,6 +272,25 @@ interface AppContextValue {
   performStudentCheckIn: (eventId: string) => Promise<void>;
   performStudentCheckOut: (eventId: string) => Promise<void>;
   toggleUserAdminRole: (targetStudentCode: string, nextRole: UserRole) => Promise<void>;
+  // Phúc khảo (Appeals)
+  submitStudentAppeal: (params: {
+    eventId: string;
+    attemptNumber: 1 | 2;
+    category: AppealCategory;
+    reason: string;
+    evidenceFiles: Array<{ file: File; previewDataUrl: string }>;
+  }) => Promise<AppealDoc>;
+  approveAppeal: (params: {
+    appealId: string;
+    attendanceLevel: 'full' | 'half';
+    missingMilestone?: HalfMissingMilestone;
+    earnedPoints: number;
+    adminResponse?: string;
+  }) => Promise<void>;
+  rejectAppeal: (params: {
+    appealId: string;
+    adminResponse: string;
+  }) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -529,6 +560,26 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     sessionLabel: 'Chiều ngày 2',
     sessionOrder: 3,
   },
+  {
+    id: 'evt_workshop_final_2026',
+    title: 'Hội thảo Bảo mật Ứng dụng Web 2026',
+    semesterId: 'sem_2026_hk1',
+    eventDate: new Date(Date.now() - 24 * 3600 * 1000),
+    points: 4,
+    description: 'Hội thảo chuyên sâu về bảo mật web hiện đại và thực hành phòng thủ OWASP.',
+    status: 'finalized',
+    isRegistrationOpen: false,
+    isCheckInOpen: false,
+    isCheckOutOpen: false,
+    finalizedAt: new Date(Date.now() - 8 * 3600 * 1000),
+    imagesExpireAt: new Date(Date.now() + 6 * 24 * 3600 * 1000),
+    imagesPurgedAt: null,
+    createdAt: new Date('2026-12-02T08:00:00Z'),
+    groupId: null,
+    groupTitle: null,
+    sessionLabel: null,
+    sessionOrder: null,
+  },
 ];
 
 const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
@@ -764,6 +815,103 @@ const INITIAL_DEMO_PARTICIPATIONS: ParticipationDoc[] = [
     reviewedBy: null,
     reviewedAt: null,
   },
+  {
+    id: 'evt_workshop_final_2026_CT110159',
+    eventId: 'evt_workshop_final_2026',
+    semesterId: 'sem_2026_hk1',
+    studentCode: 'CT110159',
+    fullName: 'Trần Hoàng Bảo',
+    className: 'CT7A',
+    note: '',
+    source: 'web_checkin',
+    status: 'approved',
+    registeredAt: new Date(Date.now() - 48 * 3600 * 1000),
+    checkInPhotoPath: 'actvn_events/evt_workshop_final_2026/checkin_CT110159',
+    checkInPhotoPublicId: 'actvn_events/evt_workshop_final_2026/checkin_CT110159',
+    checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Trần Hoàng Bảo',
+      'CT110159',
+      '08/12/2026 08:10:00',
+      'CHECK-IN',
+      '#1e293b'
+    ),
+    checkInAt: new Date(Date.now() - 24 * 3600 * 1000),
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutPhotoPublicId: null,
+    checkOutPhotoUrl: null,
+    checkOutAt: null,
+    checkOutStatus: 'none',
+    attendanceLevel: 'half',
+    earnedPoints: 2,
+    reviewedBy: 'CT110001',
+    reviewedAt: new Date(Date.now() - 8 * 3600 * 1000),
+  },
+  {
+    id: 'evt_workshop_final_2026_AT190204',
+    eventId: 'evt_workshop_final_2026',
+    semesterId: 'sem_2026_hk1',
+    studentCode: 'AT190204',
+    fullName: 'Lê Thu Hà',
+    className: 'AT19B',
+    note: '',
+    source: 'web_checkin',
+    status: 'approved',
+    registeredAt: new Date(Date.now() - 48 * 3600 * 1000),
+    checkInPhotoPath: 'actvn_events/evt_workshop_final_2026/checkin_AT190204',
+    checkInPhotoPublicId: 'actvn_events/evt_workshop_final_2026/checkin_AT190204',
+    checkInPhotoUrl: makeDemoWatermarkSvgDataUrl(
+      'Lê Thu Hà',
+      'AT190204',
+      '08/12/2026 08:12:00',
+      'CHECK-IN',
+      '#1e293b'
+    ),
+    checkInAt: new Date(Date.now() - 24 * 3600 * 1000),
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutPhotoPublicId: null,
+    checkOutPhotoUrl: null,
+    checkOutAt: null,
+    checkOutStatus: 'rejected',
+    attendanceLevel: 'half',
+    earnedPoints: 2,
+    reviewedBy: 'CT110001',
+    reviewedAt: new Date(Date.now() - 8 * 3600 * 1000),
+  },
+];
+
+const INITIAL_DEMO_APPEALS: AppealDoc[] = [
+  {
+    id: 'evt_workshop_final_2026_AT190204_1',
+    eventId: 'evt_workshop_final_2026',
+    semesterId: 'sem_2026_hk1',
+    eventTitle: 'Hội thảo Bảo mật Ứng dụng Web 2026',
+    studentCode: 'AT190204',
+    fullName: 'Lê Thu Hà',
+    className: 'AT19B',
+    attemptNumber: 1,
+    category: 'photo_rejected',
+    reason: 'Em đã chụp ảnh check-out cuối buổi tại hội trường nhưng ảnh hơi rung, em gửi bổ sung ảnh chụp rõ hơn.',
+    evidencePhotoUrls: [
+      makeDemoWatermarkSvgDataUrl(
+        'Lê Thu Hà',
+        'AT190204',
+        '08/12/2026 11:25:00',
+        'CHECK-OUT',
+        '#334155'
+      ),
+    ],
+    evidencePhotoPublicIds: ['actvn_events/evt_workshop_final_2026/appeal_AT190204_1_0'],
+    evidencePhotoPaths: ['actvn_events/evt_workshop_final_2026/appeal_AT190204_1_0'],
+    status: 'pending',
+    adminResponse: null,
+    resolvedAttendanceLevel: null,
+    resolvedEarnedPoints: null,
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: new Date(Date.now() - 2 * 3600 * 1000),
+  },
 ];
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -836,6 +984,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [participations, setParticipations] = useState<ParticipationDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_PARTICIPATIONS : []
+  );
+  const [appeals, setAppeals] = useState<AppealDoc[]>(() =>
+    autostartMode ? INITIAL_DEMO_APPEALS : []
   );
 
   /**
@@ -1128,10 +1279,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUsers([currentUser]);
     }
 
+    const appealsQuery =
+      currentUser.role === 'admin'
+        ? query(collection(db, 'appeals'), limit(500))
+        : query(
+            collection(db, 'appeals'),
+            where('studentCode', '==', currentUser.studentCode),
+            limit(200)
+          );
+
+    const unsubAppeals = onSnapshot(
+      appealsQuery,
+      (snap) => {
+        const list: AppealDoc[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            eventId: String(data.eventId || ''),
+            semesterId: String(data.semesterId || ''),
+            eventTitle: String(data.eventTitle || ''),
+            studentCode: String(data.studentCode || ''),
+            fullName: String(data.fullName || ''),
+            className: String(data.className || ''),
+            attemptNumber: data.attemptNumber === 2 ? 2 : 1,
+            category: (data.category as AppealCategory) || 'other',
+            reason: String(data.reason || ''),
+            evidencePhotoUrls: Array.isArray(data.evidencePhotoUrls)
+              ? data.evidencePhotoUrls.filter((u): u is string => typeof u === 'string').slice(0, 2)
+              : [],
+            evidencePhotoPublicIds: Array.isArray(data.evidencePhotoPublicIds)
+              ? data.evidencePhotoPublicIds
+                  .filter((u): u is string => typeof u === 'string')
+                  .slice(0, 2)
+              : [],
+            evidencePhotoPaths: Array.isArray(data.evidencePhotoPaths)
+              ? data.evidencePhotoPaths
+                  .filter((u): u is string => typeof u === 'string')
+                  .slice(0, 2)
+              : [],
+            status: (data.status as AppealStatus) || 'pending',
+            adminResponse: typeof data.adminResponse === 'string' ? data.adminResponse : null,
+            resolvedAttendanceLevel: (data.resolvedAttendanceLevel as AttendanceLevel) || null,
+            resolvedEarnedPoints:
+              typeof data.resolvedEarnedPoints === 'number'
+                ? cleanDecimalPoints(data.resolvedEarnedPoints)
+                : null,
+            reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,
+            reviewedAt: data.reviewedAt || null,
+            createdAt: data.createdAt || null,
+          };
+        });
+        setAppeals(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'appeals')
+    );
+
     return () => {
       unsubSemesters();
       unsubEvents();
       unsubParticipations();
+      unsubAppeals();
       if (unsubUsers) unsubUsers();
     };
   }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role]);
@@ -3021,10 +3228,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
 
     if (!cloudName || !uploadPreset) {
-      console.error(
-        'Missing Cloudinary env vars: VITE_CLOUDINARY_CLOUD_NAME, VITE_CLOUDINARY_UPLOAD_PRESET'
+      console.warn(
+        'Cloudinary upload is not configured in this environment (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET).'
       );
-      throw new Error('LỖI !');
+      throw new Error('Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại.');
     }
 
     let secureUrl = '';
@@ -3517,6 +3724,339 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { created, updated, skipped, failed, errors };
   };
 
+  /**
+   * Sinh viên gửi đơn Phúc khảo (tối đa 2 lần trong vòng 48 giờ kể từ finalizedAt, bắt buộc đã đăng ký)
+   */
+  const submitStudentAppeal = async (params: {
+    eventId: string;
+    attemptNumber: 1 | 2;
+    category: AppealCategory;
+    reason: string;
+    evidenceFiles: Array<{ file: File; previewDataUrl: string }>;
+  }): Promise<AppealDoc> => {
+    if (!currentUser) {
+      throw new Error('Vui lòng đăng nhập.');
+    }
+
+    const targetEvent = events.find((e) => e.id === params.eventId);
+    if (!targetEvent) {
+      throw new Error('Không tìm thấy sự kiện.');
+    }
+
+    const studentCode = normalizeStudentCode(currentUser.studentCode);
+    const partId = `${params.eventId}_${studentCode}`;
+    const existingPart = participations.find((p) => p.id === partId);
+    if (!existingPart) {
+      throw new Error('Chỉ sinh viên đã đăng ký buổi sự kiện mới được phúc khảo.');
+    }
+
+    const now = getServerNow();
+    if (!isEventWithinAppealWindow(targetEvent, now)) {
+      throw new Error('Đã hết thời hạn phúc khảo 48 giờ.');
+    }
+
+    const cleanReason = params.reason.trim().slice(0, MAX_APPEAL_REASON_LENGTH);
+    if (!cleanReason) {
+      throw new Error('Vui lòng nhập lý do phúc khảo.');
+    }
+
+    if (params.evidenceFiles.length > MAX_APPEAL_EVIDENCE_PHOTOS) {
+      throw new Error('Tối đa 2 ảnh minh chứng.');
+    }
+
+    const existingEventAppeals = appeals.filter(
+      (a) => a.eventId === params.eventId && a.studentCode === studentCode
+    );
+    const attempt1 = existingEventAppeals.find((a) => a.attemptNumber === 1);
+    const attempt2 = existingEventAppeals.find((a) => a.attemptNumber === 2);
+
+    if (params.attemptNumber === 1 && attempt1) {
+      throw new Error('Bạn đã gửi đơn phúc khảo lần 1.');
+    }
+    if (params.attemptNumber === 2) {
+      if (!attempt1 || attempt1.status !== 'rejected') {
+        throw new Error('Chỉ được gửi lần 2 khi đơn lần 1 bị từ chối.');
+      }
+      if (attempt2) {
+        throw new Error('Bạn đã hết lượt phúc khảo cho buổi này.');
+      }
+    }
+
+    const appealId = buildAppealDocId(params.eventId, studentCode, params.attemptNumber);
+    const evidencePhotoUrls: string[] = [];
+    const evidencePhotoPublicIds: string[] = [];
+    const evidencePhotoPaths: string[] = [];
+
+    if (isDemoMode) {
+      params.evidenceFiles.forEach((item, idx) => {
+        const fakePublicId = `actvn_events/${params.eventId}/appeal_${studentCode}_${params.attemptNumber}_${Date.now()}_${idx}`;
+        evidencePhotoUrls.push(item.previewDataUrl);
+        evidencePhotoPublicIds.push(fakePublicId.slice(0, 500));
+        evidencePhotoPaths.push(fakePublicId.slice(0, 500));
+      });
+
+      const created: AppealDoc = {
+        id: appealId,
+        eventId: targetEvent.id,
+        semesterId: targetEvent.semesterId,
+        eventTitle: targetEvent.title.slice(0, 200),
+        studentCode,
+        fullName: currentUser.fullName.slice(0, 120),
+        className: currentUser.className.slice(0, 50),
+        attemptNumber: params.attemptNumber,
+        category: params.category,
+        reason: cleanReason,
+        evidencePhotoUrls,
+        evidencePhotoPublicIds,
+        evidencePhotoPaths,
+        status: 'pending',
+        adminResponse: null,
+        resolvedAttendanceLevel: null,
+        resolvedEarnedPoints: null,
+        reviewedBy: null,
+        reviewedAt: null,
+        createdAt: now,
+      };
+      setAppeals((prev) => [created, ...prev.filter((a) => a.id !== appealId)]);
+      return created;
+    }
+
+    // Tái sử dụng đúng luồng tải ảnh Cloudinary hiện có của web
+    if (params.evidenceFiles.length > 0) {
+      const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
+      const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
+      if (!cloudName || !uploadPreset) {
+        console.warn(
+          'Cloudinary upload is not configured in this environment (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET).'
+        );
+        throw new Error(
+          'Chưa cấu hình dịch vụ lưu trữ ảnh trên môi trường hiện tại. Bạn có thể gửi đơn không kèm ảnh.'
+        );
+      }
+
+      for (let i = 0; i < params.evidenceFiles.length; i++) {
+        const { file } = params.evidenceFiles[i];
+        const randomPart = Math.random().toString(36).slice(2, 10);
+        const safeFileName = `appeal_${studentCode}_${params.attemptNumber}_${Date.now()}_${randomPart}.jpg`;
+        try {
+          const formData = new FormData();
+          formData.append('file', file, safeFileName);
+          formData.append('upload_preset', uploadPreset);
+          formData.append('folder', 'actvn_events/' + targetEvent.id);
+
+          const uploadResponse = await fetch(
+            `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
+            {
+              method: 'POST',
+              body: formData,
+            }
+          );
+
+          const uploadData = (await uploadResponse.json().catch(() => ({}))) as {
+            secure_url?: string;
+            public_id?: string;
+            error?: { message?: string };
+          };
+
+          if (!uploadResponse.ok || !uploadData.secure_url || !uploadData.public_id) {
+            console.error('Cloudinary appeal upload error:', uploadData.error?.message || uploadData);
+            throw new Error('LỖI !');
+          }
+
+          evidencePhotoUrls.push(uploadData.secure_url.slice(0, 2000));
+          evidencePhotoPublicIds.push(uploadData.public_id.slice(0, 500));
+          evidencePhotoPaths.push(uploadData.public_id.slice(0, 500));
+        } catch (err) {
+          console.error('Cloudinary appeal upload failed:', err);
+          throw new Error('LỖI !');
+        }
+      }
+    }
+
+    const payload = {
+      eventId: targetEvent.id,
+      semesterId: targetEvent.semesterId,
+      eventTitle: targetEvent.title.slice(0, 200),
+      studentCode,
+      fullName: currentUser.fullName.slice(0, 120),
+      className: currentUser.className.slice(0, 50),
+      attemptNumber: params.attemptNumber,
+      category: params.category,
+      reason: cleanReason,
+      evidencePhotoUrls,
+      evidencePhotoPublicIds,
+      evidencePhotoPaths,
+      status: 'pending' as const,
+      adminResponse: null,
+      resolvedAttendanceLevel: null,
+      resolvedEarnedPoints: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      createdAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, 'appeals', appealId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `appeals/${appealId}`);
+    }
+
+    return {
+      id: appealId,
+      ...payload,
+      createdAt: now,
+    };
+  };
+
+  /**
+   * Admin Chấp nhận đơn Phúc khảo: đồng bộ atomic writeBatch sang cả appeals và participations
+   */
+  const approveAppeal = async (params: {
+    appealId: string;
+    attendanceLevel: 'full' | 'half';
+    missingMilestone?: HalfMissingMilestone;
+    earnedPoints: number;
+    adminResponse?: string;
+  }): Promise<void> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      throw new Error('Không có quyền thực hiện.');
+    }
+
+    const targetAppeal = appeals.find((a) => a.id === params.appealId);
+    if (!targetAppeal) {
+      throw new Error('Không tìm thấy đơn phúc khảo.');
+    }
+
+    const partId = `${targetAppeal.eventId}_${targetAppeal.studentCode}`;
+    const adminCode = normalizeStudentCode(currentUser.studentCode);
+    const cleanResponse = (params.adminResponse || '').trim().slice(0, MAX_APPEAL_REASON_LENGTH);
+    const partPatch = buildApproveAppealParticipationPatch({
+      attendanceLevel: params.attendanceLevel,
+      missingMilestone: params.missingMilestone,
+      earnedPoints: params.earnedPoints,
+      adminStudentCode: adminCode,
+    });
+
+    if (isDemoMode) {
+      const now = getServerNow();
+      setAppeals((prev) =>
+        prev.map((a) =>
+          a.id === targetAppeal.id
+            ? {
+                ...a,
+                status: 'approved',
+                adminResponse: cleanResponse || null,
+                resolvedAttendanceLevel: partPatch.attendanceLevel,
+                resolvedEarnedPoints: partPatch.earnedPoints,
+                reviewedBy: adminCode,
+                reviewedAt: now,
+              }
+            : a
+        )
+      );
+      setParticipations((prev) =>
+        prev.map((p) =>
+          p.id === partId
+            ? {
+                ...p,
+                status: partPatch.status,
+                attendanceLevel: partPatch.attendanceLevel,
+                earnedPoints: partPatch.earnedPoints,
+                checkInStatus: partPatch.checkInStatus,
+                checkOutStatus: partPatch.checkOutStatus,
+                note: partPatch.note,
+                reviewedBy: partPatch.reviewedBy,
+                reviewedAt: now,
+              }
+            : p
+        )
+      );
+      return;
+    }
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'appeals', targetAppeal.id), {
+        status: 'approved',
+        adminResponse: cleanResponse || null,
+        resolvedAttendanceLevel: partPatch.attendanceLevel,
+        resolvedEarnedPoints: partPatch.earnedPoints,
+        reviewedBy: adminCode,
+        reviewedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'participations', partId), {
+        status: partPatch.status,
+        attendanceLevel: partPatch.attendanceLevel,
+        earnedPoints: partPatch.earnedPoints,
+        checkInStatus: partPatch.checkInStatus,
+        checkOutStatus: partPatch.checkOutStatus,
+        note: partPatch.note,
+        reviewedBy: partPatch.reviewedBy,
+        reviewedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `appeals/${targetAppeal.id}`);
+    }
+  };
+
+  /**
+   * Admin Từ chối đơn Phúc khảo: chỉ cập nhật appeals, giữ nguyên participations gốc
+   */
+  const rejectAppeal = async (params: {
+    appealId: string;
+    adminResponse: string;
+  }): Promise<void> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      throw new Error('Không có quyền thực hiện.');
+    }
+
+    const targetAppeal = appeals.find((a) => a.id === params.appealId);
+    if (!targetAppeal) {
+      throw new Error('Không tìm thấy đơn phúc khảo.');
+    }
+
+    const cleanResponse = params.adminResponse.trim().slice(0, MAX_APPEAL_REASON_LENGTH);
+    if (!cleanResponse) {
+      throw new Error('Vui lòng nhập lý do từ chối.');
+    }
+
+    const adminCode = normalizeStudentCode(currentUser.studentCode);
+
+    if (isDemoMode) {
+      const now = getServerNow();
+      setAppeals((prev) =>
+        prev.map((a) =>
+          a.id === targetAppeal.id
+            ? {
+                ...a,
+                status: 'rejected',
+                adminResponse: cleanResponse,
+                resolvedAttendanceLevel: null,
+                resolvedEarnedPoints: null,
+                reviewedBy: adminCode,
+                reviewedAt: now,
+              }
+            : a
+        )
+      );
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'appeals', targetAppeal.id), {
+        status: 'rejected',
+        adminResponse: cleanResponse,
+        resolvedAttendanceLevel: null,
+        resolvedEarnedPoints: null,
+        reviewedBy: adminCode,
+        reviewedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `appeals/${targetAppeal.id}`);
+    }
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -3535,6 +4075,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         events,
         users,
         participations,
+        appeals,
         loginWithEmailPassword,
         registerWithEmailPassword,
         checkEmailVerificationNow,
@@ -3569,6 +4110,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         performStudentCheckIn,
         performStudentCheckOut,
         toggleUserAdminRole,
+        submitStudentAppeal,
+        approveAppeal,
+        rejectAppeal,
       }}
     >
       {children}

@@ -39,6 +39,13 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(code)).data.role == 'admin';
     }
 
+    function isValidStringListMax2(arr, maxLen) {
+      return arr is list
+        && arr.size() <= 2
+        && (arr.size() < 1 || (arr[0] is string && arr[0].size() <= maxLen))
+        && (arr.size() < 2 || (arr[1] is string && arr[1].size() <= maxLen));
+    }
+
     // 3. Validation Blueprints
     function isValidSemester(d) {
       return d.keys().hasAll(['name', 'isCurrent', 'createdAt'])
@@ -141,6 +148,82 @@ service cloud.firestore {
         && (d.get('earnedPoints', null) == null || ((d.earnedPoints is int || d.earnedPoints is float) && d.earnedPoints >= 0 && d.earnedPoints <= 1000))
         && (d.get('reviewedBy', null) == null || (d.reviewedBy is string && d.reviewedBy.size() <= 64))
         && (d.get('reviewedAt', null) == null || d.reviewedAt is timestamp);
+    }
+
+    function isValidAppeal(d) {
+      return d.keys().hasAll([
+          'eventId', 'semesterId', 'eventTitle', 'studentCode', 'fullName', 'className',
+          'attemptNumber', 'category', 'reason',
+          'evidencePhotoUrls', 'status',
+          'adminResponse', 'resolvedAttendanceLevel', 'resolvedEarnedPoints',
+          'reviewedBy', 'reviewedAt', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'eventId', 'semesterId', 'eventTitle', 'studentCode', 'fullName', 'className',
+          'attemptNumber', 'category', 'reason',
+          'evidencePhotoUrls', 'evidencePhotoPublicIds', 'evidencePhotoPaths',
+          'status',
+          'adminResponse', 'resolvedAttendanceLevel', 'resolvedEarnedPoints',
+          'reviewedBy', 'reviewedAt', 'createdAt'
+        ])
+        && isValidId(d.eventId)
+        && isValidId(d.semesterId)
+        && d.eventTitle is string && d.eventTitle.size() >= 1 && d.eventTitle.size() <= 200
+        && isValidStudentCode(d.studentCode)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.className is string && d.className.size() >= 1 && d.className.size() <= 50
+        && d.attemptNumber in [1, 2]
+        && d.category in [
+          'missing_checkin_checkout',
+          'wrong_attendance_level',
+          'photo_rejected',
+          'wrong_points',
+          'other'
+        ]
+        && d.reason is string && d.reason.size() >= 1 && d.reason.size() <= 1000
+        && isValidStringListMax2(d.evidencePhotoUrls, 2000)
+        && isValidStringListMax2(d.get('evidencePhotoPublicIds', []), 500)
+        && isValidStringListMax2(d.get('evidencePhotoPaths', []), 500)
+        && d.status in ['pending', 'approved', 'rejected']
+        && (d.adminResponse == null || (d.adminResponse is string && d.adminResponse.size() <= 1000))
+        && d.resolvedAttendanceLevel in [null, 'none', 'half', 'full']
+        && (d.resolvedEarnedPoints == null || ((d.resolvedEarnedPoints is int || d.resolvedEarnedPoints is float) && d.resolvedEarnedPoints >= 0 && d.resolvedEarnedPoints <= 1000))
+        && (d.reviewedBy == null || (d.reviewedBy is string && d.reviewedBy.size() <= 64))
+        && (d.reviewedAt == null || d.reviewedAt is timestamp)
+        && d.createdAt is timestamp;
+    }
+
+    function isWithinAppealWindow(ev) {
+      return ev.status == 'finalized'
+        && ev.finalizedAt is timestamp
+        && request.time <= ev.finalizedAt + duration.value(2, 'd');
+    }
+
+    function isStudentCreateAppeal(appealId, d) {
+      let evPath = /databases/$(database)/documents/events/$(d.eventId);
+      let partPath = /databases/$(database)/documents/participations/$(d.eventId + '_' + d.studentCode);
+      let firstAttemptPath = /databases/$(database)/documents/appeals/$(d.eventId + '_' + d.studentCode + '_1');
+      return isOwnCode(d.studentCode)
+        && exists(evPath)
+        && exists(partPath)
+        && isWithinAppealWindow(get(evPath).data)
+        && d.semesterId == get(evPath).data.semesterId
+        && d.status == 'pending'
+        && d.adminResponse == null
+        && d.resolvedAttendanceLevel == null
+        && d.resolvedEarnedPoints == null
+        && d.reviewedBy == null
+        && d.reviewedAt == null
+        && d.createdAt == request.time
+        && (
+          (d.attemptNumber == 1 && appealId == (d.eventId + '_' + d.studentCode + '_1'))
+          || (
+            d.attemptNumber == 2
+            && appealId == (d.eventId + '_' + d.studentCode + '_2')
+            && exists(firstAttemptPath)
+            && get(firstAttemptPath).data.status == 'rejected'
+          )
+        );
     }
 
     function isStudentCreateParticipation(d) {
@@ -358,6 +441,38 @@ service cloud.firestore {
 
       allow delete: if isActvnUser()
         && isValidId(participationId)
+        && isAdminRole();
+    }
+
+    // 4.5. appeals/{appealId} (Phúc khảo điểm - chỉ dành cho sinh viên đã đăng ký)
+    match /appeals/{appealId} {
+      allow get: if isActvnUser()
+        && isValidId(appealId)
+        && (resource == null || resource.data.studentCode == ownStudentCode() || isAdminRole());
+
+      allow list: if isActvnUser()
+        && (resource.data.studentCode == ownStudentCode() || isAdminRole());
+
+      allow create: if isActvnUser()
+        && isValidId(appealId)
+        && isValidAppeal(request.resource.data)
+        && isStudentCreateAppeal(appealId, request.resource.data);
+
+      allow update: if isActvnUser()
+        && isValidId(appealId)
+        && resource != null
+        && isAdminRole()
+        && isValidAppeal(request.resource.data)
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedBy == ownStudentCode()
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'adminResponse', 'resolvedAttendanceLevel', 'resolvedEarnedPoints',
+          'reviewedBy', 'reviewedAt'
+        ]);
+
+      allow delete: if isActvnUser()
+        && isValidId(appealId)
         && isAdminRole();
     }
   }
