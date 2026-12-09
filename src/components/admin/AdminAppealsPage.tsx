@@ -595,38 +595,41 @@ export const AdminAppealsPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div>
-                      <div className="text-xs font-semibold text-[#78716C] mb-1.5">
-                        Ảnh minh chứng ({selectedAppeal.evidencePhotoUrls.length})
+                    {(selectedAppeal.evidencePhotoUrls.length > 0 ||
+                      selectedAppeal.status !== 'rejected') && (
+                      <div>
+                        <div className="text-xs font-semibold text-[#78716C] mb-1.5">
+                          Ảnh minh chứng ({selectedAppeal.evidencePhotoUrls.length})
+                        </div>
+                        {selectedAppeal.evidencePhotoUrls.length === 0 ? (
+                          <div className="bg-[#FFFFFF] border border-dashed border-[#E7E5E4] rounded-xl p-3 text-xs text-[#78716C] text-center">
+                            Không đính kèm ảnh
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {selectedAppeal.evidencePhotoUrls.map((url, idx) => (
+                              <button
+                                key={`${selectedAppeal.id}_ev_${idx}`}
+                                type="button"
+                                onClick={() =>
+                                  setZoomPhoto({
+                                    url,
+                                    label: `Ảnh minh chứng ${idx + 1} · ${selectedAppeal.studentCode}`,
+                                  })
+                                }
+                                className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E7E5E4] bg-slate-900 cursor-pointer block"
+                              >
+                                <img
+                                  src={getOptimizedCloudinaryThumbnailUrl(url)}
+                                  alt={`Ảnh minh chứng ${idx + 1}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      {selectedAppeal.evidencePhotoUrls.length === 0 ? (
-                        <div className="bg-[#FFFFFF] border border-dashed border-[#E7E5E4] rounded-xl p-3 text-xs text-[#78716C] text-center">
-                          Không đính kèm ảnh
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {selectedAppeal.evidencePhotoUrls.map((url, idx) => (
-                            <button
-                              key={`${selectedAppeal.id}_ev_${idx}`}
-                              type="button"
-                              onClick={() =>
-                                setZoomPhoto({
-                                  url,
-                                  label: `Ảnh minh chứng ${idx + 1} · ${selectedAppeal.studentCode}`,
-                                })
-                              }
-                              className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E7E5E4] bg-slate-900 cursor-pointer block"
-                            >
-                              <img
-                                src={getOptimizedCloudinaryThumbnailUrl(url)}
-                                alt={`Ảnh minh chứng ${idx + 1}`}
-                                className="w-full h-full object-cover"
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </section>
                 </div>
 

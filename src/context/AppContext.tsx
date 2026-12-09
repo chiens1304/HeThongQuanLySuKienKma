@@ -75,6 +75,7 @@ import {
   validateAndExtractActvnEmail,
 } from '../utils/logic';
 import { getServerNow } from '../utils/serverClock';
+import { collectAppealEvidencePublicIds } from '../utils/cloudinaryLifecycle';
 import {
   composeSessionEventTitle,
   generateEventGroupId,
@@ -2377,24 +2378,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const callAdminDeleteEventsApi = async (eventIds: string[]) => {
+    const cleanIds = Array.from(new Set(eventIds.map((id) => id.trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return;
+
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) {
+      throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    }
+
+    const response = await fetch('/api/admin/delete-event', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ eventIds: cleanIds }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || data.ok === false) {
+      throw new Error(data.error || 'Không thể xóa sự kiện và dữ liệu ảnh liên quan.');
+    }
+  };
+
   const deleteEvent = async (eventId: string) => {
     if (isDemoMode) {
       setEvents((prev) => prev.filter((e) => e.id !== eventId));
       setParticipations((prev) => prev.filter((p) => p.eventId !== eventId));
+      setAppeals((prev) => prev.filter((a) => a.eventId !== eventId));
       return;
     }
 
-    try {
-      const partSnap = await getDocs(
-        query(collection(db, 'participations'), where('eventId', '==', eventId), limit(500))
-      );
-      const batch = writeBatch(db);
-      partSnap.docs.forEach((d) => batch.delete(d.ref));
-      batch.delete(doc(db, 'events', eventId));
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `events/${eventId}`);
-    }
+    await callAdminDeleteEventsApi([eventId]);
   };
 
   const deleteEventGroup = async (groupId: string) => {
@@ -2405,22 +2425,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const idSet = new Set(sessionIds);
       setEvents((prev) => prev.filter((e) => !idSet.has(e.id)));
       setParticipations((prev) => prev.filter((p) => !idSet.has(p.eventId)));
+      setAppeals((prev) => prev.filter((a) => !idSet.has(a.eventId)));
       return;
     }
 
-    try {
-      for (const sid of sessionIds) {
-        const partSnap = await getDocs(
-          query(collection(db, 'participations'), where('eventId', '==', sid), limit(450))
-        );
-        const batch = writeBatch(db);
-        partSnap.docs.forEach((d) => batch.delete(d.ref));
-        batch.delete(doc(db, 'events', sid));
-        await batch.commit();
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `events/group:${groupId}`);
-    }
+    await callAdminDeleteEventsApi(sessionIds);
   };
 
   /**
@@ -4001,7 +4010,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Admin Từ chối đơn Phúc khảo: chỉ cập nhật appeals, giữ nguyên participations gốc
+   * Admin Từ chối đơn Phúc khảo:
+   * - Xóa ngay ảnh minh chứng trên Cloudinary (nếu có) qua /api/delete-photo (bỏ qua lỗi nếu ảnh đã xóa)
+   * - Cập nhật appeals với status='rejected' và dọn trắng 3 mảng ảnh về [] (giữ nguyên participations gốc)
    */
   const rejectAppeal = async (params: {
     appealId: string;
@@ -4034,6 +4045,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 adminResponse: cleanResponse,
                 resolvedAttendanceLevel: null,
                 resolvedEarnedPoints: null,
+                evidencePhotoUrls: [],
+                evidencePhotoPublicIds: [],
+                evidencePhotoPaths: [],
                 reviewedBy: adminCode,
                 reviewedAt: now,
               }
@@ -4043,12 +4057,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    // Xóa vật lý toàn bộ ảnh minh chứng của đơn bị từ chối trên Cloudinary (bỏ qua lỗi nếu ảnh đã bị xóa trước đó)
+    const publicIdsToDelete = collectAppealEvidencePublicIds(targetAppeal);
+    if (publicIdsToDelete.length > 0) {
+      await Promise.allSettled(
+        publicIdsToDelete.map((publicId) => deleteCloudinaryPhotoByPublicId(publicId))
+      );
+    }
+
     try {
       await updateDoc(doc(db, 'appeals', targetAppeal.id), {
         status: 'rejected',
         adminResponse: cleanResponse,
         resolvedAttendanceLevel: null,
         resolvedEarnedPoints: null,
+        evidencePhotoUrls: [],
+        evidencePhotoPublicIds: [],
+        evidencePhotoPaths: [],
         reviewedBy: adminCode,
         reviewedAt: serverTimestamp(),
       });

@@ -92,6 +92,8 @@ export const AdminSemestersEvents: React.FC = () => {
 
   // Hộp thoại xác nhận xóa sự kiện (1 buổi hoặc cả nhóm)
   const [itemToDelete, setItemToDelete] = useState<GroupedEventListItem | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Hộp thoại xác nhận chốt danh sách tham gia (sự kiện 1 buổi)
   const [eventToFinalize, setEventToFinalize] = useState<EventDoc | null>(null);
@@ -445,18 +447,26 @@ export const AdminSemestersEvents: React.FC = () => {
   };
 
   const handleConfirmDeleteItem = async () => {
-    if (!itemToDelete) return;
+    if (!itemToDelete || deletingItem) return;
     const title = itemToDelete.displayTitle;
-    if (itemToDelete.isMultiSession && itemToDelete.groupId) {
-      const count = itemToDelete.sessions.length;
-      await deleteEventGroup(itemToDelete.groupId);
+    setDeletingItem(true);
+    setDeleteError(null);
+    try {
+      if (itemToDelete.isMultiSession && itemToDelete.groupId) {
+        const count = itemToDelete.sessions.length;
+        await deleteEventGroup(itemToDelete.groupId);
+        setItemToDelete(null);
+        setFeedbackBanner(`Đã xóa "${title}" (${count} buổi) cùng toàn bộ danh sách, đơn phúc khảo và ảnh.`);
+        return;
+      }
+      await deleteEvent(itemToDelete.primaryEvent.id);
       setItemToDelete(null);
-      setFeedbackBanner(`Đã xóa "${title}" (${count} buổi).`);
-      return;
+      setFeedbackBanner(`Đã xóa sự kiện "${title}" cùng toàn bộ danh sách, đơn phúc khảo và ảnh.`);
+    } catch (err: unknown) {
+      setDeleteError(err instanceof Error ? err.message : 'Không thể xóa sự kiện.');
+    } finally {
+      setDeletingItem(false);
     }
-    await deleteEvent(itemToDelete.primaryEvent.id);
-    setItemToDelete(null);
-    setFeedbackBanner(`Đã xóa sự kiện "${title}".`);
   };
 
   const handleConfirmFinalizeEvent = async () => {
@@ -697,7 +707,10 @@ export const AdminSemestersEvents: React.FC = () => {
 
                           <button
                             type="button"
-                            onClick={() => setItemToDelete(item)}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setItemToDelete(item);
+                            }}
                             aria-label={`Xóa sự kiện ${item.displayTitle}`}
                             title="Xóa sự kiện"
                             className="h-8 w-8 text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer"
@@ -1198,30 +1211,41 @@ export const AdminSemestersEvents: React.FC = () => {
             <p className="text-sm text-[#78716C] leading-relaxed mb-4">
               Xóa <strong className="text-[#1C1917]">"{itemToDelete.displayTitle}"</strong>
               {itemToDelete.isMultiSession
-                ? ` (gồm ${itemToDelete.sessions.length} buổi)`
+                ? ` (${itemToDelete.sessions.length} buổi)`
                 : ''}
               ?
-              {getGroupTotalRecords(itemToDelete) > 0 && (
-                <span className="block mt-2 text-[#DC2626] font-medium">
-                  Toàn bộ {getGroupTotalRecords(itemToDelete)} bản ghi tham gia liên quan cũng sẽ bị
-                  xóa.
-                </span>
-              )}
+              <span className="block mt-2 text-[#DC2626] font-medium">
+                Toàn bộ danh sách điểm danh, đơn phúc khảo và ảnh của sự kiện này sẽ bị xóa vĩnh
+                viễn. Không ảnh hưởng đến tài khoản sinh viên.
+              </span>
             </p>
+            {deleteError && (
+              <div
+                role="alert"
+                className="mb-4 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-xl p-3 text-xs font-medium"
+              >
+                {deleteError}
+              </div>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setItemToDelete(null)}
-                className="h-10 px-4 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl cursor-pointer"
+                disabled={deletingItem}
+                onClick={() => {
+                  setDeleteError(null);
+                  setItemToDelete(null);
+                }}
+                className="h-10 px-4 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] disabled:opacity-50 border border-[#FED7AA] rounded-xl cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="button"
+                disabled={deletingItem}
                 onClick={handleConfirmDeleteItem}
-                className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-xl cursor-pointer"
+                className="h-10 px-4 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white rounded-xl cursor-pointer"
               >
-                Xác nhận xóa
+                {deletingItem ? 'Đang xóa...' : 'Xác nhận xóa'}
               </button>
             </div>
           </div>
