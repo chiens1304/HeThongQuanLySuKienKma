@@ -67,6 +67,7 @@ import {
   loadStudentWebNotifications,
   normalizeStudentCode,
   removeDefaultPasswordReminderNotification,
+  resolveExcelImportParticipationFields,
   resolveManualGateCloseUpdate,
   saveDefaultPasswordFlag,
   savePendingRegistrationProfile,
@@ -2562,6 +2563,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const partId = `${eventId}_${code}`;
         const existingPart = updatedParticipationsMap.get(partId);
         const studentMaxPts = getEffectiveEventPointsForParticipation(existingPart, fullPts);
+        const rowAttendanceLevel: AttendanceLevel =
+          row.attendanceLevel || (row.isAttended ? 'full' : 'none');
+        const resolved = resolveExcelImportParticipationFields({
+          attendanceLevel: rowAttendanceLevel,
+          maxPoints: studentMaxPts,
+          note: row.note,
+        });
+
         updatedParticipationsMap.set(partId, {
           id: partId,
           eventId,
@@ -2571,24 +2580,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           className: row.className,
           note: row.note || '',
           source: 'excel_import',
-          status: 'approved',
+          status: resolved.status,
           registeredAt: existingPart?.registeredAt || now,
           checkInPhotoPath: existingPart?.checkInPhotoPath || null,
           checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
           checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
-          checkInAt: existingPart?.checkInAt || now,
-          checkInStatus: 'approved',
+          checkInAt:
+            resolved.checkInStatus === 'approved'
+              ? existingPart?.checkInAt || now
+              : existingPart?.checkInAt || null,
+          checkInStatus: resolved.checkInStatus,
           checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
           checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
           checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
-          checkOutAt: existingPart?.checkOutAt || now,
-          checkOutStatus: 'approved',
-          attendanceLevel: 'full',
+          checkOutAt:
+            resolved.checkOutStatus === 'approved'
+              ? existingPart?.checkOutAt || now
+              : existingPart?.checkOutAt || null,
+          checkOutStatus: resolved.checkOutStatus,
+          attendanceLevel: resolved.attendanceLevel,
           customMaxPoints:
             typeof existingPart?.customMaxPoints === 'number'
               ? cleanDecimalPoints(existingPart.customMaxPoints)
               : null,
-          earnedPoints: studentMaxPts,
+          earnedPoints: resolved.earnedPoints,
           reviewedBy: adminCode,
           reviewedAt: now,
         });
@@ -2632,6 +2647,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const partId = `${eventId}_${code}`;
           const existingPart = participations.find((p) => p.id === partId);
           const studentMaxPts = getEffectiveEventPointsForParticipation(existingPart, fullPts);
+          const rowAttendanceLevel: AttendanceLevel =
+            row.attendanceLevel || (row.isAttended ? 'full' : 'none');
+          const resolved = resolveExcelImportParticipationFields({
+            attendanceLevel: rowAttendanceLevel,
+            maxPoints: studentMaxPts,
+            note: row.note,
+          });
           const partRef = doc(db, 'participations', partId);
 
           batch.set(partRef, {
@@ -2642,24 +2664,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             className: row.className.slice(0, 50),
             note: (row.note || '').slice(0, 500),
             source: 'excel_import',
-            status: 'approved',
+            status: resolved.status,
             registeredAt: existingPart?.registeredAt || serverTimestamp(),
             checkInPhotoPath: existingPart?.checkInPhotoPath || null,
             checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
             checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
-            checkInAt: existingPart?.checkInAt || serverTimestamp(),
-            checkInStatus: 'approved',
+            checkInAt:
+              resolved.checkInStatus === 'approved'
+                ? existingPart?.checkInAt || serverTimestamp()
+                : existingPart?.checkInAt || null,
+            checkInStatus: resolved.checkInStatus,
             checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
             checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
             checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
-            checkOutAt: existingPart?.checkOutAt || serverTimestamp(),
-            checkOutStatus: 'approved',
-            attendanceLevel: 'full',
+            checkOutAt:
+              resolved.checkOutStatus === 'approved'
+                ? existingPart?.checkOutAt || serverTimestamp()
+                : existingPart?.checkOutAt || null,
+            checkOutStatus: resolved.checkOutStatus,
+            attendanceLevel: resolved.attendanceLevel,
             customMaxPoints:
               typeof existingPart?.customMaxPoints === 'number'
                 ? cleanDecimalPoints(existingPart.customMaxPoints)
                 : null,
-            earnedPoints: studentMaxPts,
+            earnedPoints: resolved.earnedPoints,
             reviewedBy: adminCode,
             reviewedAt: serverTimestamp(),
           });

@@ -20,6 +20,8 @@ import {
   getParticipationResultSummary,
   resolveManualGateCloseUpdate,
   computeDefaultRegistrationEndAt,
+  classifyExcelAttendanceCell,
+  resolveExcelImportParticipationFields,
   parseAttendanceSheetRows,
   parseStudentAccountsSheetRows,
   chunkList,
@@ -994,6 +996,151 @@ test('per-student customMaxPoints overrides default event points across summary,
   });
   assert.ok(notifs.some((n) => n.body.includes('+4 điểm')));
 });
+
+test('Excel import recognizes "-" / "–" / "—" as half attendance with exact unrounded half points and preserves full / empty / invalid semantics', () => {
+  // Cell classifier checks
+  assert.deepEqual(classifyExcelAttendanceCell(' X '), {
+    rawNormalized: 'X',
+    attendanceLevel: 'full',
+    isAttended: true,
+    isRecognized: true,
+  });
+  assert.deepEqual(classifyExcelAttendanceCell('x'), {
+    rawNormalized: 'x',
+    attendanceLevel: 'full',
+    isAttended: true,
+    isRecognized: true,
+  });
+  for (const dash of ['-', ' - ', '–', '—']) {
+    const res = classifyExcelAttendanceCell(dash);
+    assert.equal(res.attendanceLevel, 'half');
+    assert.equal(res.isAttended, true);
+    assert.equal(res.isRecognized, true);
+  }
+  assert.deepEqual(classifyExcelAttendanceCell('   '), {
+    rawNormalized: '',
+    attendanceLevel: 'none',
+    isAttended: false,
+    isRecognized: true,
+  });
+  assert.equal(classifyExcelAttendanceCell('0.5').isRecognized, false);
+  assert.equal(classifyExcelAttendanceCell('--').isRecognized, false);
+
+  // Sheet parser checks
+  const sheet: unknown[][] = [
+    ['STT', 'Mã sinh viên', 'Họ và tên', 'Lớp', 'Có mặt', 'Ghi chú'],
+    [1, 'CT110159', 'Trần Hoàng Bảo', 'CT7A', 'X', 'Đủ buổi'],
+    [2, 'AT190204', 'Lê Thu Hà', 'AT19B', '-', 'Tham gia một nửa (thiếu check-out)'],
+    [3, 'AT190315', 'Phạm Quốc Khánh', 'AT19B', '–', 'Thiếu check-in'],
+    [4, 'DT060118', 'Vũ Ngọc Ánh', 'DT6A', '—', 'Về sớm'],
+    [5, 'CT110501', 'Hoàng Đức Minh', 'CT7B', '', 'Vắng'],
+    [6, 'CT110502', 'Nguyễn Văn Lỗi', 'CT7B', 'O', 'Ký hiệu lạ'],
+  ];
+
+  const parsed = parseAttendanceSheetRows(sheet);
+  assert.equal(parsed.fatalError, null);
+  assert.equal(parsed.validAttendedCount, 4);
+  assert.equal(parsed.skippedAbsentCount, 1);
+  assert.equal(parsed.errorCount, 1);
+
+  assert.equal(parsed.rows[0].attendanceLevel, 'full');
+  assert.equal(parsed.rows[0].isAttended, true);
+  assert.equal(parsed.rows[1].attendanceLevel, 'half');
+  assert.equal(parsed.rows[1].isAttended, true);
+  assert.equal(parsed.rows[1].isValid, true);
+  assert.equal(parsed.rows[2].attendanceLevel, 'half');
+  assert.equal(parsed.rows[2].isValid, true);
+  assert.equal(parsed.rows[3].attendanceLevel, 'half');
+  assert.equal(parsed.rows[3].isValid, true);
+  assert.equal(parsed.rows[4].attendanceLevel, 'none');
+  assert.equal(parsed.rows[4].isAttended, false);
+  assert.equal(parsed.rows[4].isValid, true);
+  assert.equal(parsed.rows[5].isValid, false);
+
+  // Exact unrounded half points calculation (1 -> 0.5, 1.5 -> 0.75, 5 -> 2.5, 1.25 -> 0.625)
+  assert.deepEqual(
+    resolveExcelImportParticipationFields({ attendanceLevel: 'half', maxPoints: 1 }),
+    {
+      status: 'approved',
+      attendanceLevel: 'half',
+      earnedPoints: 0.5,
+      checkInStatus: 'approved',
+      checkOutStatus: 'none',
+    }
+  );
+  assert.deepEqual(
+    resolveExcelImportParticipationFields({
+      attendanceLevel: 'half',
+      maxPoints: 1.5,
+      note: 'Tham gia một nửa (thiếu check-in)',
+    }),
+    {
+      status: 'approved',
+      attendanceLevel: 'half',
+      earnedPoints: 0.75,
+      checkInStatus: 'none',
+      checkOutStatus: 'approved',
+    }
+  );
+  assert.equal(
+    resolveExcelImportParticipationFields({ attendanceLevel: 'half', maxPoints: 5 }).earnedPoints,
+    2.5
+  );
+  assert.equal(
+    resolveExcelImportParticipationFields({ attendanceLevel: 'half', maxPoints: 1.25 })
+      .earnedPoints,
+    0.625
+  );
+  assert.deepEqual(
+    resolveExcelImportParticipationFields({ attendanceLevel: 'full', maxPoints: 1.5 }),
+    {
+      status: 'approved',
+      attendanceLevel: 'full',
+      earnedPoints: 1.5,
+      checkInStatus: 'approved',
+      checkOutStatus: 'approved',
+    }
+  );
+  assert.deepEqual(
+    resolveExcelImportParticipationFields({ attendanceLevel: 'none', maxPoints: 5 }),
+    {
+      status: 'registered',
+      attendanceLevel: 'none',
+      earnedPoints: 0,
+      checkInStatus: 'none',
+      checkOutStatus: 'none',
+    }
+  );
+
+  // Verify getParticipationResultSummary keeps exact 0.75 / 0.625 without rounding or reverting to 0/full
+  const now = new Date('2026-12-10T08:00:00Z');
+  const halfFromExcel: ParticipationDoc = {
+    id: 'ev1_AT190204',
+    eventId: 'ev1',
+    semesterId: 'sem1',
+    studentCode: 'AT190204',
+    fullName: 'Lê Thu Hà',
+    className: 'AT19B',
+    note: 'Về sớm',
+    source: 'excel_import',
+    status: 'approved',
+    checkInPhotoPath: null,
+    checkInAt: now,
+    checkInStatus: 'approved',
+    checkOutPhotoPath: null,
+    checkOutAt: null,
+    checkOutStatus: 'none',
+    attendanceLevel: 'half',
+    earnedPoints: 0.75,
+    reviewedBy: 'CT110001',
+    reviewedAt: now,
+  };
+  const summary = getParticipationResultSummary(halfFromExcel, 1.5);
+  assert.equal(summary.attendanceLevel, 'half');
+  assert.equal(summary.resultLabel, 'Tham gia một nửa');
+  assert.equal(summary.earnedPoints, 0.75);
+});
+
 
 
 

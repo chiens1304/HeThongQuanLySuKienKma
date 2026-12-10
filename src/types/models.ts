@@ -151,7 +151,8 @@ export interface ExcelParsedRow {
   fullName: string;
   className: string;
   rawAttended: string;
-  isAttended: boolean; // Có mặt == 'X' (không phân biệt hoa/thường)
+  isAttended: boolean; // Có mặt đủ ('X'/'x') hoặc nửa buổi ('-'/'–'/'—')
+  attendanceLevel: AttendanceLevel; // 'full' | 'half' | 'none'
   note: string;
   isValid: boolean;
   isDuplicate: boolean;

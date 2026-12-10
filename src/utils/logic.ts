@@ -20,7 +20,7 @@ export const ACTVN_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@actvn\.edu\.vn$/i;
 export function cleanDecimalPoints(val: unknown): number {
   const num = Number(val);
   if (Number.isNaN(num) || !Number.isFinite(num)) return 0;
-  return Number(num.toFixed(2));
+  return Number(num.toFixed(4));
 }
 
 /**
@@ -912,6 +912,106 @@ function normalizeHeaderCell(cell: unknown): string {
  * - Chỉ lấy trạng thái approved cho các dòng có cột Có mặt là "X" (không phân biệt hoa/thường); lưu kèm nội dung cột Ghi chú.
  * - Phát hiện dòng lỗi (thiếu mã SV, sai định dạng, thiếu họ tên/lớp) và dòng trùng lặp trong file.
  */
+const EXCEL_HALF_ATTENDANCE_MARKS = new Set(['-', '–', '—']);
+
+/**
+ * Phân loại giá trị ô trong cột "Có mặt" khi Import Excel:
+ * - 'X' / 'x' -> Tham gia đủ ('full')
+ * - '-' / '–' / '—' -> Tham gia nửa buổi ('half')
+ * - '' (trống) -> Đăng ký nhưng không tham gia ('none')
+ * - Giá trị khác -> Không hợp lệ (isRecognized: false)
+ */
+export function classifyExcelAttendanceCell(cellValue: unknown): {
+  rawNormalized: string;
+  attendanceLevel: AttendanceLevel;
+  isAttended: boolean;
+  isRecognized: boolean;
+} {
+  const rawNormalized = String(cellValue ?? '').trim();
+  if (!rawNormalized) {
+    return {
+      rawNormalized: '',
+      attendanceLevel: 'none',
+      isAttended: false,
+      isRecognized: true,
+    };
+  }
+  if (rawNormalized.toUpperCase() === 'X') {
+    return {
+      rawNormalized,
+      attendanceLevel: 'full',
+      isAttended: true,
+      isRecognized: true,
+    };
+  }
+  if (EXCEL_HALF_ATTENDANCE_MARKS.has(rawNormalized)) {
+    return {
+      rawNormalized,
+      attendanceLevel: 'half',
+      isAttended: true,
+      isRecognized: true,
+    };
+  }
+  return {
+    rawNormalized,
+    attendanceLevel: 'none',
+    isAttended: false,
+    isRecognized: false,
+  };
+}
+
+/**
+ * Tính chính xác trạng thái và điểm rèn luyện cho 1 dòng Import Excel:
+ * - 'full' ('X'/'x'): status='approved', earnedPoints=maxPoints, checkInStatus='approved', checkOutStatus='approved'
+ * - 'half' ('-'/'–'/'—'): status='approved', earnedPoints=maxPoints / 2 (không làm tròn),
+ *   giữ nguyên logic đọc cột Ghi chú để gán đúng checkInStatus / checkOutStatus
+ * - 'none' (trống): status='registered', earnedPoints=0, checkInStatus='none', checkOutStatus='none'
+ */
+export function resolveExcelImportParticipationFields(params: {
+  attendanceLevel: AttendanceLevel;
+  maxPoints: number;
+  note?: string;
+}): {
+  status: 'approved' | 'registered';
+  attendanceLevel: AttendanceLevel;
+  earnedPoints: number;
+  checkInStatus: MilestoneReviewStatus;
+  checkOutStatus: MilestoneReviewStatus;
+} {
+  const safeMaxPoints = cleanDecimalPoints(Math.max(0, Number(params.maxPoints) || 0));
+
+  if (params.attendanceLevel === 'full') {
+    return {
+      status: 'approved',
+      attendanceLevel: 'full',
+      earnedPoints: safeMaxPoints,
+      checkInStatus: 'approved',
+      checkOutStatus: 'approved',
+    };
+  }
+
+  if (params.attendanceLevel === 'half') {
+    const cleanNote = (params.note || '').trim();
+    const isMissingCheckIn =
+      /thiếu\s*check[\s-]?in|chưa\s*check[\s-]?in|không\s*check[\s-]?in/i.test(cleanNote);
+    return {
+      status: 'approved',
+      attendanceLevel: 'half',
+      earnedPoints: cleanDecimalPoints(safeMaxPoints / 2),
+      checkInStatus: isMissingCheckIn ? 'none' : 'approved',
+      checkOutStatus: isMissingCheckIn ? 'approved' : 'none',
+    };
+  }
+
+  return {
+    status: 'registered',
+    attendanceLevel: 'none',
+    earnedPoints: 0,
+    checkInStatus: 'none',
+    checkOutStatus: 'none',
+  };
+}
+
 export function parseAttendanceSheetRows(sheetRows: unknown[][]): ExcelParseResult {
   if (!Array.isArray(sheetRows) || sheetRows.length === 0) {
     return {
@@ -1027,7 +1127,9 @@ export function parseAttendanceSheetRows(sheetRows: unknown[][]): ExcelParseResu
     }
 
     const normalizedCode = normalizeStudentCode(rawCode);
-    const isAttended = rawAttended.toUpperCase() === 'X';
+    const attendanceCell = classifyExcelAttendanceCell(row[colAttended]);
+    const isAttended = attendanceCell.isAttended;
+    const attendanceLevel = attendanceCell.attendanceLevel;
 
     const errors: string[] = [];
     let isDuplicate = false;
@@ -1051,8 +1153,10 @@ export function parseAttendanceSheetRows(sheetRows: unknown[][]): ExcelParseResu
       errors.push('Thiếu Lớp');
     }
 
-    if (rawAttended && !isAttended) {
-      errors.push(`Cột "Có mặt" có giá trị lạ "${rawAttended}" (chỉ chấp nhận "X" hoặc để trống)`);
+    if (!attendanceCell.isRecognized) {
+      errors.push(
+        `Cột "Có mặt" có giá trị lạ "${rawAttended}" (chỉ chấp nhận "X", "-" hoặc để trống)`
+      );
     }
 
     const isValid = errors.length === 0;
@@ -1076,6 +1180,7 @@ export function parseAttendanceSheetRows(sheetRows: unknown[][]): ExcelParseResu
       className,
       rawAttended,
       isAttended,
+      attendanceLevel,
       note,
       isValid,
       isDuplicate,
