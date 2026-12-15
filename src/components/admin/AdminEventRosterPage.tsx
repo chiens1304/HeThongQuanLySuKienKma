@@ -118,6 +118,10 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     upsertManualParticipation,
     removeParticipation,
     importExcelParticipations,
+    eventParticipationCounts,
+    ensureEventParticipationCounts,
+    subscribeToEventParticipations,
+    lookupUserByStudentCode,
   } = useApp();
   const serverNow = useServerClock();
 
@@ -136,14 +140,48 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     [events, currentEvent]
   );
   const isMultiSession = groupSessions.length > 1;
+  const activeSubscriptionEventId = currentEvent?.id || activeEventId;
+
+  // REALTIME LISTENER #1: Chỉ lắng nghe participations của đúng 1 buổi đang mở và dọn dẹp unsubscribe() khi đổi buổi/đóng trang
+  useEffect(() => {
+    if (!activeSubscriptionEventId) return;
+    const unsubscribe = subscribeToEventParticipations(activeSubscriptionEventId);
+    return () => {
+      unsubscribe();
+    };
+  }, [activeSubscriptionEventId, subscribeToEventParticipations]);
+
+  // Đếm số SV ở các buổi còn lại trong nhóm nhiều buổi bằng getCountFromServer (không tải toàn bộ bản ghi)
+  const groupSessionIdsKey = useMemo(
+    () => groupSessions.map((s) => s.id).join('|'),
+    [groupSessions]
+  );
+  useEffect(() => {
+    if (!isMultiSession || !groupSessionIdsKey) return;
+    const otherIds = groupSessionIdsKey
+      .split('|')
+      .filter((id) => id && id !== activeSubscriptionEventId);
+    if (otherIds.length > 0) {
+      void ensureEventParticipationCounts(otherIds);
+    }
+  }, [isMultiSession, groupSessionIdsKey, activeSubscriptionEventId, ensureEventParticipationCounts]);
 
   const participantCountByEventId = useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, number> = { ...eventParticipationCounts };
+    const loadedCounts: Record<string, number> = {};
     participations.forEach((p) => {
-      map[p.eventId] = (map[p.eventId] || 0) + 1;
+      loadedCounts[p.eventId] = (loadedCounts[p.eventId] || 0) + 1;
+    });
+    if (activeSubscriptionEventId && loadedCounts[activeSubscriptionEventId] !== undefined) {
+      map[activeSubscriptionEventId] = loadedCounts[activeSubscriptionEventId];
+    }
+    Object.entries(loadedCounts).forEach(([eid, cnt]) => {
+      if (map[eid] === undefined) {
+        map[eid] = cnt;
+      }
     });
     return map;
-  }, [participations]);
+  }, [participations, eventParticipationCounts, activeSubscriptionEventId]);
 
   const semesterName = useMemo(() => {
     if (!currentEvent) return '';
@@ -856,6 +894,8 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     previewManualMaxPoints !== cleanDecimalPoints(currentEvent.points);
 
   // Tự động điền Họ tên, Lớp & mức điểm hiện có khi nhập MSSV trong modal Điểm danh thủ công
+  // Nếu chưa có trong RAM, chỉ gọi getDoc đúng 1 bản ghi khi nhập đủ mã sinh viên chuẩn (>= 7 ký tự)
+  const manualLookupRef = useRef<string>('');
   const handleManualCodeChange = (raw: string) => {
     const upper = raw.toUpperCase();
     setManualCode(upper);
@@ -869,6 +909,14 @@ export const AdminEventRosterPage: React.FC<Props> = ({ eventId, onBack }) => {
     } else if (foundPart) {
       setManualName(foundPart.fullName);
       setManualClass(foundPart.className);
+    } else if (/^[A-Z]{2,4}\d{5,8}$/.test(normalized) && manualLookupRef.current !== normalized) {
+      manualLookupRef.current = normalized;
+      void lookupUserByStudentCode(normalized).then((fetched) => {
+        if (fetched && manualLookupRef.current === normalized) {
+          setManualName((prev) => prev || fetched.fullName);
+          setManualClass((prev) => prev || fetched.className);
+        }
+      });
     }
     if (foundPart) {
       const partSummary = getParticipationResultSummary(foundPart, currentEvent.points);

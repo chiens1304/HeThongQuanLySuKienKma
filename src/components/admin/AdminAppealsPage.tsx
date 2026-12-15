@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
   FileCheck2,
+  RefreshCw,
   X,
   XCircle,
 } from 'lucide-react';
@@ -49,11 +50,27 @@ const MILESTONE_LABELS: Record<string, { text: string; className: string }> = {
 };
 
 export const AdminAppealsPage: React.FC = () => {
-  const { semesters, events, participations, appeals, approveAppeal, rejectAppeal } = useApp();
+  const {
+    semesters,
+    events,
+    participations,
+    appeals,
+    appealStatusCounts,
+    processedAppealsLoading,
+    processedAppealsHasMore,
+    ensureAppealHistoryCounts,
+    loadProcessedAppeals,
+    ensureSemesterEventsLoaded,
+    refreshEventById,
+    fetchSingleParticipation,
+    approveAppeal,
+    rejectAppeal,
+  } = useApp();
 
   const [statusFilter, setStatusFilter] = useState<AppealStatusFilter>('pending');
   const [semesterFilter, setSemesterFilter] = useState<string>('all');
   const [eventFilter, setEventFilter] = useState<string>('all');
+  const [refreshing, setRefreshing] = useState<boolean>(false);
 
   const [selectedAppealId, setSelectedAppealId] = useState<string | null>(null);
   const [decisionMode, setDecisionMode] = useState<'approve' | 'reject'>('approve');
@@ -64,6 +81,49 @@ export const AdminAppealsPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; label: string } | null>(null);
+
+  // Đếm tổng số đơn đã chấp nhận / từ chối bằng getCountFromServer() khi mở tab Phúc khảo
+  useEffect(() => {
+    void ensureAppealHistoryCounts();
+  }, [ensureAppealHistoryCounts]);
+
+  // Tải lười lịch sử đơn đã xử lý (approved / rejected) chỉ khi Admin chuyển sang các tab tương ứng
+  useEffect(() => {
+    if (statusFilter === 'approved') {
+      void loadProcessedAppeals('approved');
+    } else if (statusFilter === 'rejected') {
+      void loadProcessedAppeals('rejected');
+    } else if (statusFilter === 'all') {
+      void loadProcessedAppeals('approved');
+      void loadProcessedAppeals('rejected');
+    }
+  }, [statusFilter, loadProcessedAppeals]);
+
+  // Nếu Admin chọn lọc theo 1 học kỳ cũ, tải danh sách sự kiện học kỳ đó (cached trong RAM)
+  useEffect(() => {
+    if (semesterFilter !== 'all') {
+      void ensureSemesterEventsLoaded(semesterFilter);
+    }
+  }, [semesterFilter, ensureSemesterEventsLoaded]);
+
+  const handleRefreshAppeals = async () => {
+    setRefreshing(true);
+    try {
+      await ensureAppealHistoryCounts(true);
+      if (statusFilter === 'approved') {
+        await loadProcessedAppeals('approved', { force: true });
+      } else if (statusFilter === 'rejected') {
+        await loadProcessedAppeals('rejected', { force: true });
+      } else if (statusFilter === 'all') {
+        await Promise.all([
+          loadProcessedAppeals('approved', { force: true }),
+          loadProcessedAppeals('rejected', { force: true }),
+        ]);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const eventsById = useMemo(() => {
     const map: Record<string, EventDoc> = {};
@@ -93,17 +153,26 @@ export const AdminAppealsPage: React.FC = () => {
 
   const statusCounts = useMemo(() => {
     let pending = 0;
-    let approved = 0;
-    let rejected = 0;
+    let approvedLoaded = 0;
+    let rejectedLoaded = 0;
     appeals.forEach((a) => {
       if (semesterFilter !== 'all' && a.semesterId !== semesterFilter) return;
       if (eventFilter !== 'all' && a.eventId !== eventFilter) return;
       if (a.status === 'pending') pending += 1;
-      else if (a.status === 'approved') approved += 1;
-      else if (a.status === 'rejected') rejected += 1;
+      else if (a.status === 'approved') approvedLoaded += 1;
+      else if (a.status === 'rejected') rejectedLoaded += 1;
     });
+    const noExtraFilters = semesterFilter === 'all' && eventFilter === 'all';
+    const approved =
+      noExtraFilters && appealStatusCounts.approved !== null
+        ? Math.max(appealStatusCounts.approved, approvedLoaded)
+        : approvedLoaded;
+    const rejected =
+      noExtraFilters && appealStatusCounts.rejected !== null
+        ? Math.max(appealStatusCounts.rejected, rejectedLoaded)
+        : rejectedLoaded;
     return { pending, approved, rejected, all: pending + approved + rejected };
-  }, [appeals, semesterFilter, eventFilter]);
+  }, [appeals, semesterFilter, eventFilter, appealStatusCounts]);
 
   const filteredAppeals = useMemo(() => {
     return appeals
@@ -150,6 +219,28 @@ export const AdminAppealsPage: React.FC = () => {
     setResolvedPointsInput(String(cleanDecimalPoints(defaultMaxPoints)));
     setAdminResponse('');
     setModalError(null);
+
+    // Tải lười đúng 1 document event / participation bằng getDoc nếu chưa có trong RAM
+    if (!evt || !part) {
+      void Promise.all([
+        evt ? Promise.resolve(evt) : refreshEventById(appeal.eventId),
+        part ? Promise.resolve(part) : fetchSingleParticipation(appeal.eventId, appeal.studentCode),
+      ]).then(([fetchedEvt, fetchedPart]) => {
+        if (fetchedEvt) {
+          const pts = getEffectiveEventPointsForParticipation(fetchedPart, fetchedEvt.points);
+          setResolvedPointsInput(String(cleanDecimalPoints(pts)));
+        }
+        if (fetchedPart) {
+          setMissingMilestone(
+            fetchedPart.checkInStatus === 'approved' && fetchedPart.checkOutStatus !== 'approved'
+              ? 'checkout'
+              : fetchedPart.checkOutStatus === 'approved' && fetchedPart.checkInStatus !== 'approved'
+              ? 'checkin'
+              : 'checkout'
+          );
+        }
+      });
+    }
   };
 
   const handleSelectResolvedLevel = (nextLevel: 'full' | 'half') => {
@@ -241,38 +332,52 @@ export const AdminAppealsPage: React.FC = () => {
     <div className="space-y-4">
       {/* Bộ lọc trạng thái, học kỳ, buổi sự kiện */}
       <div className="bg-[#FFFFFF] border border-[#EFE6E0] shadow-xs rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'pending', label: 'Chờ xử lý', count: statusCounts.pending },
-              { id: 'approved', label: 'Đã chấp nhận', count: statusCounts.approved },
-              { id: 'rejected', label: 'Đã từ chối', count: statusCounts.rejected },
-              { id: 'all', label: 'Tất cả', count: statusCounts.all },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  active
-                    ? 'bg-[#DC2626] text-white shadow-xs'
-                    : 'bg-[#FAF7F5] text-[#57534E] border border-[#EFE6E0] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`font-mono text-[11px] px-1.5 py-0.2 rounded-md ${
-                    active ? 'bg-white/20 text-white' : 'bg-[#EFE6E0] text-[#57534E]'
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'pending', label: 'Chờ xử lý', count: statusCounts.pending },
+                { id: 'approved', label: 'Đã chấp nhận', count: statusCounts.approved },
+                { id: 'rejected', label: 'Đã từ chối', count: statusCounts.rejected },
+                { id: 'all', label: 'Tất cả', count: statusCounts.all },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    active
+                      ? 'bg-[#DC2626] text-white shadow-xs'
+                      : 'bg-[#FAF7F5] text-[#57534E] border border-[#EFE6E0] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{tab.label}</span>
+                  <span
+                    className={`font-mono text-[11px] px-1.5 py-0.2 rounded-md ${
+                      active ? 'bg-white/20 text-white' : 'bg-[#EFE6E0] text-[#57534E]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={refreshing || processedAppealsLoading}
+            onClick={() => void handleRefreshAppeals()}
+            className="min-h-[38px] px-3 text-xs font-semibold text-[#57534E] bg-[#FAF7F5] hover:bg-[#FFF7ED] hover:text-[#9A3412] border border-[#EFE6E0] rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing || processedAppealsLoading ? 'animate-spin' : ''}`}
+            />
+            <span>Làm mới</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -392,6 +497,34 @@ export const AdminAppealsPage: React.FC = () => {
                 })}
               </tbody>
             </table>
+            {((statusFilter === 'approved' && processedAppealsHasMore.approved) ||
+              (statusFilter === 'rejected' && processedAppealsHasMore.rejected) ||
+              (statusFilter === 'all' &&
+                (processedAppealsHasMore.approved || processedAppealsHasMore.rejected))) && (
+              <div className="px-4 py-3 border-t border-[#EFE6E0] bg-[#FAF7F5] flex justify-center">
+                <button
+                  type="button"
+                  disabled={processedAppealsLoading}
+                  onClick={() => {
+                    if (statusFilter === 'approved') {
+                      void loadProcessedAppeals('approved', { loadMore: true });
+                    } else if (statusFilter === 'rejected') {
+                      void loadProcessedAppeals('rejected', { loadMore: true });
+                    } else {
+                      if (processedAppealsHasMore.approved) {
+                        void loadProcessedAppeals('approved', { loadMore: true });
+                      }
+                      if (processedAppealsHasMore.rejected) {
+                        void loadProcessedAppeals('rejected', { loadMore: true });
+                      }
+                    }
+                  }}
+                  className="h-9 px-4 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {processedAppealsLoading ? 'Đang tải...' : 'Tải thêm lịch sử'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -102,3 +102,26 @@ export function handleFirestoreError(
   throw new Error('LỖI !');
 }
 
+export const FIRESTORE_QUOTA_EXCEEDED_USER_MESSAGE = 'Lỗi !';
+
+export function isFirestoreQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const message =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : typeof error === 'string'
+        ? error.toLowerCase()
+        : String(error).toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    message.includes('quota limit exceeded') ||
+    message.includes('quota exceeded') ||
+    message.includes('resource-exhausted')
+  );
+}
+
+

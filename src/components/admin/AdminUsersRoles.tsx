@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
@@ -26,18 +27,19 @@ import {
   getParticipationResultSummary,
   parseStudentAccountsSheetRows,
 } from '../../utils/logic';
-import {
-  DEFAULT_USERS_TABLE_PAGE_SIZE,
-  paginateList,
-  USERS_TABLE_PAGE_SIZE_OPTIONS,
-} from '../../utils/userListPagination';
+
+const SERVER_PAGE_SIZE_OPTIONS = [30, 50] as const;
 
 export const AdminUsersRoles: React.FC = () => {
   const {
     currentUser,
     users,
     usersLoading,
-    refreshUsers,
+    adminUsersStats,
+    fetchAdminUsersCounts,
+    fetchAdminUsersPage,
+    fetchStudentParticipationsForAdmin,
+    ensureSemesterEventsLoaded,
     semesters,
     selectedSemesterId,
     events,
@@ -46,15 +48,32 @@ export const AdminUsersRoles: React.FC = () => {
     importStudentAccountsFromExcel,
   } = useApp();
 
-  const [classFilter, setClassFilter] = useState<string>('ALL');
+  // Trạng thái bộ lọc & tìm kiếm (chỉ truy vấn khi debounce / nhấn Enter / bấm Tìm kiếm)
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const [classInput, setClassInput] = useState<string>('');
+  const [appliedClass, setAppliedClass] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'student' | 'admin'>('ALL');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_USERS_TABLE_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState<number>(50);
 
-  // Xem chi tiết hồ sơ sinh viên
+  // Phân trang phía server với cursor stack (Trang trước / Trang sau)
+  const [pageItems, setPageItems] = useState<UserDoc[]>([]);
+  const [pageNumber, setPageNumber] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [lastCursor, setLastCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [cursorHistory, setCursorHistory] = useState<
+    Array<QueryDocumentSnapshot<DocumentData> | null>
+  >([null]);
+  const [pageLoading, setPageLoading] = useState<boolean>(false);
+  const [queryMode, setQueryMode] = useState<
+    'exact_code' | 'code_prefix' | 'class_filter' | 'role_filter' | 'default_page'
+  >('default_page');
+  const requestSeqRef = useRef<number>(0);
+
+  // Xem chi tiết hồ sơ sinh viên (tải lười participations của đúng SV đó khi bấm "Hồ sơ")
   const [inspectedUser, setInspectedUser] = useState<UserDoc | null>(null);
   const [inspectSemesterId, setInspectSemesterId] = useState<string>(selectedSemesterId);
+  const [inspectLoading, setInspectLoading] = useState<boolean>(false);
 
   // Hộp thoại xác nhận Bổ nhiệm / Thu hồi quyền Admin
   const [roleChangeTarget, setRoleChangeTarget] = useState<{
@@ -87,46 +106,143 @@ export const AdminUsersRoles: React.FC = () => {
     return map;
   }, [events]);
 
-  const availableClasses = useMemo(() => {
+  // Gợi ý danh sách lớp từ các hồ sơ đã tải trong RAM (cho datalist)
+  const suggestedClasses = useMemo(() => {
     const set = new Set<string>();
     users.forEach((u) => {
       if (u.className) set.add(u.className.toUpperCase());
     });
+    pageItems.forEach((u) => {
+      if (u.className) set.add(u.className.toUpperCase());
+    });
     return Array.from(set).sort();
-  }, [users]);
+  }, [users, pageItems]);
 
-  const filteredUsers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return users
-      .filter((u) => (classFilter === 'ALL' ? true : u.className.toUpperCase() === classFilter))
-      .filter((u) => (roleFilter === 'ALL' ? true : u.role === roleFilter))
-      .filter((u) => {
-        if (!q) return true;
-        return (
-          u.studentCode.toLowerCase().includes(q) ||
-          u.fullName.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
-        return a.studentCode.localeCompare(b.studentCode);
-      });
-  }, [users, classFilter, roleFilter, searchQuery]);
+  // Debounce 450ms cho ô tìm kiếm & lọc lớp để không gọi Firestore theo từng ký tự gõ
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(searchInput.trim());
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [classFilter, roleFilter, searchQuery, pageSize]);
+    const timer = window.setTimeout(() => {
+      setAppliedClass(classInput.trim().toUpperCase());
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [classInput]);
 
-  const paginatedUsers = useMemo(
-    () => paginateList(filteredUsers, currentPage, pageSize),
-    [filteredUsers, currentPage, pageSize]
+  // Chỉ gọi getCountFromServer() cho thống kê tổng số hồ sơ / Admin khi Admin mở tab này
+  useEffect(() => {
+    void fetchAdminUsersCounts();
+  }, [fetchAdminUsersCounts]);
+
+  const runServerPageQuery = useCallback(
+    async (
+      targetPageNumber: number,
+      targetCursor: QueryDocumentSnapshot<DocumentData> | null,
+      override?: { search?: string; className?: string; role?: 'ALL' | 'student' | 'admin' }
+    ) => {
+      const seq = ++requestSeqRef.current;
+      setPageLoading(true);
+      try {
+        const res = await fetchAdminUsersPage({
+          pageSize,
+          cursor: targetCursor,
+          searchQuery: override?.search ?? appliedSearch,
+          classFilter: override?.className ?? appliedClass,
+          roleFilter: override?.role ?? roleFilter,
+        });
+        if (requestSeqRef.current !== seq) return;
+        setPageItems(res.items);
+        setLastCursor(res.lastCursor);
+        setHasMore(res.hasMore);
+        setPageNumber(targetPageNumber);
+        setQueryMode(res.queryMode);
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setPageLoading(false);
+        }
+      }
+    },
+    [fetchAdminUsersPage, pageSize, appliedSearch, appliedClass, roleFilter]
   );
 
-  // Tính nhanh điểm học kỳ đang chọn cho các sinh viên ở trang hiện tại
+  // Tải trang đầu tiên khi mở tab hoặc khi thay đổi bộ lọc đã xác nhận
+  useEffect(() => {
+    setCursorHistory([null]);
+    void runServerPageQuery(1, null);
+  }, [runServerPageQuery]);
+
+  const handleSubmitSearch = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const nextSearch = searchInput.trim();
+    const nextClass = classInput.trim().toUpperCase();
+    setAppliedSearch(nextSearch);
+    setAppliedClass(nextClass);
+    setCursorHistory([null]);
+    void runServerPageQuery(1, null, { search: nextSearch, className: nextClass });
+  };
+
+  const handleNextPage = () => {
+    if (!hasMore || !lastCursor || pageLoading) return;
+    const nextPage = pageNumber + 1;
+    setCursorHistory((prev) => {
+      const next = prev.slice(0, pageNumber);
+      next.push(lastCursor);
+      return next;
+    });
+    void runServerPageQuery(nextPage, lastCursor);
+  };
+
+  const handlePrevPage = () => {
+    if (pageNumber <= 1 || pageLoading) return;
+    const prevPage = pageNumber - 1;
+    const prevCursor = cursorHistory[prevPage - 1] ?? null;
+    void runServerPageQuery(prevPage, prevCursor);
+  };
+
+  const handleRefreshUsersPage = async () => {
+    await fetchAdminUsersCounts(true);
+    const currentCursor = cursorHistory[pageNumber - 1] ?? null;
+    await runServerPageQuery(pageNumber, currentCursor);
+  };
+
+  // Mở modal hồ sơ: tải lười đúng participations của sinh viên đó + sự kiện học kỳ đang chọn
+  const handleOpenInspectUser = async (user: UserDoc) => {
+    const targetSem = selectedSemesterId || semesters[0]?.id || '';
+    setInspectSemesterId(targetSem);
+    setInspectedUser(user);
+    setInspectLoading(true);
+    try {
+      await Promise.all([
+        fetchStudentParticipationsForAdmin(user.studentCode),
+        targetSem ? ensureSemesterEventsLoaded(targetSem) : Promise.resolve(),
+      ]);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  // Khi Admin đổi học kỳ trong modal Hồ sơ sinh viên, tải sự kiện học kỳ đó nếu chưa có trong RAM
+  useEffect(() => {
+    if (inspectedUser && inspectSemesterId) {
+      void ensureSemesterEventsLoaded(inspectSemesterId);
+    }
+  }, [inspectedUser, inspectSemesterId, ensureSemesterEventsLoaded]);
+
+  // Tính nhanh điểm học kỳ nếu participations của SV đã có sẵn trong RAM
+  const loadedStudentCodeSet = useMemo(() => {
+    const set = new Set<string>();
+    participations.forEach((p) => set.add(p.studentCode));
+    return set;
+  }, [participations]);
+
   const pointsByStudentCode = useMemo(() => {
     const map: Record<string, number> = {};
-    paginatedUsers.items.forEach((u) => {
+    pageItems.forEach((u) => {
+      if (!loadedStudentCodeSet.has(u.studentCode)) return;
       const stuParts = participations.filter((p) => p.studentCode === u.studentCode);
       map[u.studentCode] = calculateApprovedPointsForSemester(
         stuParts,
@@ -135,7 +251,7 @@ export const AdminUsersRoles: React.FC = () => {
       );
     });
     return map;
-  }, [paginatedUsers.items, participations, eventsById, selectedSemesterId]);
+  }, [pageItems, loadedStudentCodeSet, participations, eventsById, selectedSemesterId]);
 
   const handleRequestRoleToggle = (user: UserDoc) => {
     setErrorMsg(null);
@@ -159,6 +275,18 @@ export const AdminUsersRoles: React.FC = () => {
       await toggleUserAdminRole(
         roleChangeTarget.user.studentCode,
         roleChangeTarget.nextRole
+      );
+      setPageItems((prev) =>
+        prev.map((u) =>
+          u.studentCode === roleChangeTarget.user.studentCode
+            ? {
+                ...u,
+                role: roleChangeTarget.nextRole,
+                promotedBy:
+                  roleChangeTarget.nextRole === 'admin' ? currentUser?.studentCode || null : null,
+              }
+            : u
+        )
       );
       setFeedbackMsg(
         roleChangeTarget.nextRole === 'admin'
@@ -224,6 +352,10 @@ export const AdminUsersRoles: React.FC = () => {
         failed: result.failed + parsed.invalidCount,
         errors: result.errors,
       });
+
+      // Làm mới đúng trang hiện tại (tối đa 50 hồ sơ) sau khi nhập Excel
+      const currentCursor = cursorHistory[pageNumber - 1] ?? null;
+      await runServerPageQuery(pageNumber, currentCursor);
     } catch (err: unknown) {
       setErrorMsg(formatUserFacingErrorMessage(err));
     } finally {
@@ -261,9 +393,13 @@ export const AdminUsersRoles: React.FC = () => {
     return calculateApprovedPointsForSemester(stuParts, eventsById, activeSem);
   }, [inspectedUser, participations, eventsById, inspectSemesterId, selectedSemesterId]);
 
+  const isBusy = usersLoading || pageLoading;
+  const startRow = pageItems.length === 0 ? 0 : (pageNumber - 1) * pageSize + 1;
+  const endRow = (pageNumber - 1) * pageSize + pageItems.length;
+
   return (
     <div className="space-y-6 text-[#1C1917]">
-      {/* Bộ lọc Lớp, Vai trò & Tìm kiếm tức thì */}
+      {/* Bộ lọc Lớp, Vai trò & Tìm kiếm phía server */}
       <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-[#EFE6E0] pb-4">
           <div>
@@ -274,21 +410,25 @@ export const AdminUsersRoles: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3">
             <div className="text-xs font-mono tabular-nums text-[#78716C]">
               Tổng số hồ sơ:{' '}
-              <strong className="text-[#1C1917]">{users.length.toLocaleString('vi-VN')}</strong> ·
-              Admin:{' '}
               <strong className="text-[#1C1917]">
-                {users.filter((u) => u.role === 'admin').length}
+                {adminUsersStats.totalUsers !== null
+                  ? adminUsersStats.totalUsers.toLocaleString('vi-VN')
+                  : '—'}
+              </strong>{' '}
+              · Admin:{' '}
+              <strong className="text-[#1C1917]">
+                {adminUsersStats.adminCount !== null ? adminUsersStats.adminCount : '—'}
               </strong>
             </div>
 
             <button
               type="button"
-              disabled={usersLoading || importingExcel}
-              onClick={() => void refreshUsers()}
+              disabled={isBusy || importingExcel}
+              onClick={() => void handleRefreshUsersPage()}
               className="h-9 px-3 bg-[#FFF7ED] hover:bg-[#FFEDD5] disabled:opacity-60 text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
-              <span>{usersLoading ? 'Đang tải...' : 'Tải lại'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+              <span>{isBusy ? 'Đang tải...' : 'Làm mới'}</span>
             </button>
 
             <input
@@ -319,50 +459,88 @@ export const AdminUsersRoles: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
+        <form onSubmit={handleSubmitSearch} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-5">
             <label
               htmlFor="users-search-input"
               className="block text-xs font-semibold text-[#1C1917] mb-1.5"
             >
-              Tìm kiếm tức thì (Mã SV / Họ tên)
+              Tìm kiếm theo Mã SV (VD: DT070123 hoặc DT07)
             </label>
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                id="users-search-input"
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Nhập mã sinh viên hoặc họ tên..."
-                className="w-full h-10 pl-9 pr-3 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
-              />
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="users-search-input"
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Nhập mã sinh viên (CT110159, DT07...)..."
+                  className="w-full h-10 pl-9 pr-8 text-sm bg-[#FFFFFF] border border-[#E7E5E4] text-[#1C1917] rounded-xl focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    onClick={() => {
+                      setSearchInput('');
+                      setAppliedSearch('');
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="h-10 px-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl transition-colors cursor-pointer shrink-0"
+              >
+                Tìm kiếm
+              </button>
             </div>
           </div>
 
-          <div>
+          <div className="md:col-span-4">
             <label
-              htmlFor="users-class-select"
+              htmlFor="users-class-input"
               className="block text-xs font-semibold text-[#1C1917] mb-1.5"
             >
-              Bộ lọc theo Lớp
+              Bộ lọc theo Lớp (nhập đúng tên lớp, VD: DT07, CT7A)
             </label>
-            <select
-              id="users-class-select"
-              value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-medium bg-[#FFFFFF] border border-[#E7E5E4] rounded-xl text-[#1C1917] focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
-            >
-              <option value="ALL">Tất cả các lớp ({availableClasses.length} lớp)</option>
-              {availableClasses.map((cls) => (
-                <option key={cls} value={cls}>
-                  Lớp {cls}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <input
+                id="users-class-input"
+                type="text"
+                list="admin-users-classes-datalist"
+                value={classInput}
+                onChange={(e) => setClassInput(e.target.value.toUpperCase())}
+                placeholder="Tất cả các lớp (nhập tên lớp...)"
+                className="w-full h-10 pl-3 pr-8 text-sm font-medium bg-[#FFFFFF] border border-[#E7E5E4] rounded-xl text-[#1C1917] focus:outline-none focus:border-[#DC2626] focus:ring-2 focus:ring-[#FEE2E2]"
+              />
+              {classInput && (
+                <button
+                  type="button"
+                  aria-label="Xóa lọc lớp"
+                  onClick={() => {
+                    setClassInput('');
+                    setAppliedClass('');
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <datalist id="admin-users-classes-datalist">
+                {suggestedClasses.map((cls) => (
+                  <option key={cls} value={cls} />
+                ))}
+              </datalist>
+            </div>
           </div>
 
-          <div>
+          <div className="md:col-span-3">
             <label
               htmlFor="users-role-select"
               className="block text-xs font-semibold text-[#1C1917] mb-1.5"
@@ -380,7 +558,7 @@ export const AdminUsersRoles: React.FC = () => {
               <option value="admin">Quản trị viên (admin)</option>
             </select>
           </div>
-        </div>
+        </form>
 
         {importingExcel && importProgress && (
           <div
@@ -471,7 +649,7 @@ export const AdminUsersRoles: React.FC = () => {
         )}
       </div>
 
-      {/* Bảng danh sách Sinh viên & Phân quyền */}
+      {/* Bảng danh sách Sinh viên & Phân quyền (Phân trang phía server) */}
       <div className="bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -487,190 +665,205 @@ export const AdminUsersRoles: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFE6E0] text-sm">
-              {usersLoading && users.length === 0 ? (
+              {isBusy && pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-xs text-[#78716C]">
                     <span className="inline-flex items-center gap-2 font-medium">
                       <Loader2 className="w-4 h-4 animate-spin text-[#DC2626]" />
-                      <span>Đang tải đầy đủ danh sách hồ sơ sinh viên...</span>
+                      <span>Đang tải danh sách hồ sơ sinh viên...</span>
                     </span>
                   </td>
                 </tr>
-              ) : paginatedUsers.items.length === 0 ? (
+              ) : pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-xs text-[#78716C]">
                     Không tìm thấy hồ sơ sinh viên phù hợp với bộ lọc hiện tại.
                   </td>
                 </tr>
               ) : (
-                paginatedUsers.items.map((u) => {
-                const isSelf = currentUser?.studentCode === u.studentCode;
-                const pts = pointsByStudentCode[u.studentCode] || 0;
+                pageItems.map((u) => {
+                  const isSelf = currentUser?.studentCode === u.studentCode;
+                  const hasLoadedPts = loadedStudentCodeSet.has(u.studentCode);
+                  const pts = pointsByStudentCode[u.studentCode] || 0;
 
-                return (
-                  <tr key={u.studentCode} className="hover:bg-[#FAF7F5]/70 transition-colors">
-                    <td className="py-3.5 px-4 font-mono font-bold text-[#1C1917]">
-                      {u.studentCode}
-                      {isSelf && (
-                        <span className="ml-2 text-[11px] font-sans font-semibold text-[#DC2626]">
-                          (Bạn)
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInspectSemesterId(selectedSemesterId);
-                          setInspectedUser(u);
-                        }}
-                        className="font-semibold text-[#1C1917] hover:underline text-left cursor-pointer"
-                      >
-                        {u.fullName}
-                      </button>
-                      <div className="text-xs font-mono text-[#78716C]">{u.email}</div>
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-semibold text-[#1C1917]">
-                      {u.className}
-                    </td>
-                    <td className="py-3.5 px-4 text-xs">
-                      {u.uid ? (
-                        <span className="text-[#15803D] font-semibold">Đã kích hoạt</span>
-                      ) : (
-                        <span className="text-[#78716C]">Chưa kích hoạt</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-[#15803D]">
-                      {pts} điểm
-                    </td>
-                    <td className="py-3.5 px-4 text-xs">
-                      {u.role === 'admin' ? (
-                        <div>
-                          <span className="font-bold text-[#1C1917]">Quản trị viên (admin)</span>
-                          {u.promotedBy && (
-                            <div className="text-[11px] text-[#78716C] font-mono">
-                              Bổ nhiệm bởi: {u.promotedBy}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-[#78716C] font-medium">Sinh viên (student)</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                  return (
+                    <tr key={u.studentCode} className="hover:bg-[#FAF7F5]/70 transition-colors">
+                      <td className="py-3.5 px-4 font-mono font-bold text-[#1C1917]">
+                        {u.studentCode}
+                        {isSelf && (
+                          <span className="ml-2 text-[11px] font-sans font-semibold text-[#DC2626]">
+                            (Bạn)
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
                         <button
                           type="button"
-                          onClick={() => {
-                            setInspectSemesterId(selectedSemesterId);
-                            setInspectedUser(u);
-                          }}
-                          className="h-8 px-2.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          onClick={() => void handleOpenInspectUser(u)}
+                          className="font-semibold text-[#1C1917] hover:underline text-left cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Hồ sơ</span>
+                          {u.fullName}
                         </button>
-
-                        {u.role === 'student' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleRequestRoleToggle(u)}
-                            className="h-8 px-2.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Shield className="w-3.5 h-3.5" />
-                            <span>Bổ nhiệm Admin</span>
-                          </button>
+                        <div className="text-xs font-mono text-[#78716C]">{u.email}</div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-semibold text-[#1C1917]">
+                        {u.className}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs">
+                        {u.uid ? (
+                          <span className="text-[#15803D] font-semibold">Đã kích hoạt</span>
+                        ) : (
+                          <span className="text-[#78716C]">Chưa kích hoạt</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs">
+                        {hasLoadedPts ? (
+                          <span className="font-bold text-[#15803D] text-sm">
+                            {formatPoints(pts)} điểm
+                          </span>
                         ) : (
                           <button
                             type="button"
-                            disabled={isSelf}
-                            onClick={() => handleRequestRoleToggle(u)}
-                            title={
-                              isSelf
-                                ? 'Không thể tự gỡ quyền Admin của chính mình'
-                                : 'Thu hồi quyền Admin'
-                            }
-                            className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
-                              isSelf
-                                ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
-                                : 'text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] cursor-pointer'
-                            }`}
+                            onClick={() => void handleOpenInspectUser(u)}
+                            className="text-[#9A3412] hover:underline font-sans font-semibold cursor-pointer"
                           >
-                            <ShieldAlert className="w-3.5 h-3.5" />
-                            <span>{isSelf ? 'Admin hiện tại' : 'Thu hồi Admin'}</span>
+                            Xem hồ sơ
                           </button>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
+                      </td>
+                      <td className="py-3.5 px-4 text-xs">
+                        {u.role === 'admin' ? (
+                          <div>
+                            <span className="font-bold text-[#1C1917]">Quản trị viên (admin)</span>
+                            {u.promotedBy && (
+                              <div className="text-[11px] text-[#78716C] font-mono">
+                                Bổ nhiệm bởi: {u.promotedBy}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[#78716C] font-medium">Sinh viên (student)</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenInspectUser(u)}
+                            className="h-8 px-2.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Hồ sơ</span>
+                          </button>
+
+                          {u.role === 'student' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestRoleToggle(u)}
+                              className="h-8 px-2.5 text-xs font-semibold text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Shield className="w-3.5 h-3.5" />
+                              <span>Bổ nhiệm Admin</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => handleRequestRoleToggle(u)}
+                              title={
+                                isSelf
+                                  ? 'Không thể tự gỡ quyền Admin của chính mình'
+                                  : 'Thu hồi quyền Admin'
+                              }
+                              className={`h-8 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors ${
+                                isSelf
+                                  ? 'bg-[#F5F5F4] text-[#A8A29E] border border-[#E7E5E4] cursor-not-allowed'
+                                  : 'text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] cursor-pointer'
+                              }`}
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              <span>{isSelf ? 'Admin hiện tại' : 'Thu hồi Admin'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
 
-        {/* Thanh phân trang bảng hồ sơ sinh viên */}
-        {paginatedUsers.totalItems > 0 && (
-          <div className="px-4 py-3 border-t border-[#EFE6E0] bg-[#FAF7F5]/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#78716C]">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono tabular-nums">
-                Hiển thị{' '}
-                <strong className="text-[#1C1917]">
-                  {paginatedUsers.startItem.toLocaleString('vi-VN')}–
-                  {paginatedUsers.endItem.toLocaleString('vi-VN')}
-                </strong>{' '}
-                /{' '}
-                <strong className="text-[#1C1917]">
-                  {paginatedUsers.totalItems.toLocaleString('vi-VN')}
-                </strong>{' '}
-                hồ sơ
-              </span>
+        {/* Thanh phân trang phía server (startAfter / trang trước - trang sau) */}
+        <div className="px-4 py-3 border-t border-[#EFE6E0] bg-[#FAF7F5]/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#78716C]">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono tabular-nums">
+              {pageItems.length > 0 ? (
+                <>
+                  Hiển thị{' '}
+                  <strong className="text-[#1C1917]">
+                    {startRow.toLocaleString('vi-VN')}–{endRow.toLocaleString('vi-VN')}
+                  </strong>
+                  {queryMode === 'default_page' && adminUsersStats.totalUsers !== null && (
+                    <>
+                      {' '}
+                      /{' '}
+                      <strong className="text-[#1C1917]">
+                        {adminUsersStats.totalUsers.toLocaleString('vi-VN')}
+                      </strong>
+                    </>
+                  )}{' '}
+                  hồ sơ
+                </>
+              ) : (
+                '0 hồ sơ'
+              )}
+            </span>
 
-              <label className="inline-flex items-center gap-1.5">
-                <span>Mỗi trang</span>
-                <select
-                  aria-label="Số hồ sơ mỗi trang"
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                  className="h-8 px-2 text-xs font-mono font-semibold bg-[#FFFFFF] border border-[#E7E5E4] rounded-lg text-[#1C1917] focus:outline-none focus:border-[#DC2626]"
-                >
-                  {USERS_TABLE_PAGE_SIZE_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={!paginatedUsers.hasPrev}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            <label className="inline-flex items-center gap-1.5">
+              <span>Mỗi trang</span>
+              <select
+                aria-label="Số hồ sơ mỗi trang"
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="h-8 px-2 text-xs font-mono font-semibold bg-[#FFFFFF] border border-[#E7E5E4] rounded-lg text-[#1C1917] focus:outline-none focus:border-[#DC2626]"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Trước</span>
-              </button>
-
-              <span className="font-mono tabular-nums px-2 text-[#1C1917] font-semibold">
-                Trang {paginatedUsers.currentPage} / {paginatedUsers.totalPages}
-              </span>
-
-              <button
-                type="button"
-                disabled={!paginatedUsers.hasNext}
-                onClick={() => setCurrentPage((p) => Math.min(paginatedUsers.totalPages, p + 1))}
-                className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                <span>Sau</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                {SERVER_PAGE_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        )}
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={pageNumber <= 1 || isBusy}
+              onClick={handlePrevPage}
+              className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Trang trước</span>
+            </button>
+
+            <span className="font-mono tabular-nums px-2 text-[#1C1917] font-semibold">
+              Trang {pageNumber}
+            </span>
+
+            <button
+              type="button"
+              disabled={!hasMore || isBusy}
+              onClick={handleNextPage}
+              className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <span>Trang sau</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Modal Hồ sơ chi tiết sinh viên */}
@@ -731,7 +924,7 @@ export const AdminUsersRoles: React.FC = () => {
                 <div className="text-right">
                   <div className="text-xs text-[#78716C]">Tổng điểm được duyệt</div>
                   <div className="text-2xl font-bold font-mono tabular-nums text-[#15803D]">
-                    +{inspectedTotalPoints} điểm
+                    +{formatPoints(inspectedTotalPoints)} điểm
                   </div>
                 </div>
               </div>
@@ -741,7 +934,12 @@ export const AdminUsersRoles: React.FC = () => {
                   Danh sách sự kiện đã ghi nhận ({inspectedParticipations.length})
                 </h4>
 
-                {inspectedParticipations.length === 0 ? (
+                {inspectLoading ? (
+                  <div className="border border-[#EFE6E0] rounded-xl p-6 text-center text-xs text-[#78716C]">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#DC2626] mx-auto mb-1.5" />
+                    Đang tải lịch sử tham gia của sinh viên...
+                  </div>
+                ) : inspectedParticipations.length === 0 ? (
                   <div className="border border-[#EFE6E0] rounded-xl p-6 text-center text-xs text-[#78716C]">
                     <Award className="w-6 h-6 text-[#A8A29E] mx-auto mb-1.5" />
                     Sinh viên chưa có bản ghi tham gia sự kiện nào trong học kỳ này.

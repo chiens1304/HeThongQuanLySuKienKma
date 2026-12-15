@@ -12,6 +12,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  RefreshCw,
   User,
   X,
   XCircle,
@@ -78,6 +79,8 @@ export const StudentPortal: React.FC = () => {
     participations,
     appeals,
     setViewMode,
+    refreshEventById,
+    refreshStudentPortalData,
     registerForEvent,
     registerForEvents,
     submitStudentMilestonePhoto,
@@ -88,6 +91,7 @@ export const StudentPortal: React.FC = () => {
   const serverNow = useServerClock();
 
   const [activeTab, setActiveTab] = useState<StudentTab>('events');
+  const [refreshingPortal, setRefreshingPortal] = useState<boolean>(false);
   const [statusFilter, setStatusFilter] = useState<EventFilterStatus>('all');
   const [selectedEventGroupKey, setSelectedEventGroupKey] = useState<string | null>(null);
   const [selectedPointsGroupKey, setSelectedPointsGroupKey] = useState<string | null>(null);
@@ -535,6 +539,11 @@ export const StudentPortal: React.FC = () => {
         onClick={() => {
           setDetailPhotoFeedback(null);
           setSelectedEventGroupKey(item.key);
+          // Đọc tươi đúng các buổi đang mở/chưa chốt bằng getDoc (1 lượt đọc/buổi) để cổng Check-in/Check-out không bao giờ bị trễ
+          const activeSessions = item.sessions.filter((s) => s.status !== 'finalized');
+          if (activeSessions.length > 0) {
+            void Promise.all(activeSessions.map((s) => refreshEventById(s.id)));
+          }
         }}
         className={`w-full h-full text-left bg-[#FFFFFF] hover:bg-[#FAF7F5]/75 rounded-2xl p-4 sm:p-5 transition-colors cursor-pointer flex flex-col justify-between gap-3.5 border shadow-xs ${
           isRegisteredCard ? 'border-[#FECACA]' : 'border-[#EFE6E0]'
@@ -606,7 +615,25 @@ export const StudentPortal: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={refreshingPortal}
+            onClick={async () => {
+              setRefreshingPortal(true);
+              try {
+                await refreshStudentPortalData(selectedSemesterId);
+              } finally {
+                setRefreshingPortal(false);
+              }
+            }}
+            aria-label="Làm mới dữ liệu"
+            title="Làm mới sự kiện & điểm rèn luyện"
+            className="min-h-[36px] px-2.5 py-1.5 btn-header-glass text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingPortal ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Làm mới</span>
+          </button>
           {currentUser.role === 'admin' && (
             <button
               type="button"

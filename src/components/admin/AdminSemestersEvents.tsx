@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarPlus,
@@ -8,6 +8,7 @@ import {
   Layers,
   Lock,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -49,7 +50,12 @@ export const AdminSemestersEvents: React.FC = () => {
     selectedSemesterId,
     setSelectedSemesterId,
     events,
+    eventsLoading,
     participations,
+    eventParticipationCounts,
+    refreshSemesters,
+    ensureSemesterEventsLoaded,
+    ensureEventParticipationCounts,
     createSemester,
     setCurrentSemester,
     createEvent,
@@ -61,6 +67,7 @@ export const AdminSemestersEvents: React.FC = () => {
     finalizeEvent,
   } = useApp();
   const serverNow = useServerClock();
+  const [refreshingList, setRefreshingList] = useState(false);
 
   // State mở trang toàn màn hình "Quản lý danh sách" cho sự kiện đang chọn
   const [rosterEventId, setRosterEventId] = useState<string | null>(null);
@@ -99,7 +106,13 @@ export const AdminSemestersEvents: React.FC = () => {
   const [eventToFinalize, setEventToFinalize] = useState<EventDoc | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
-  // Đếm số lượng sinh viên đã được duyệt tham gia theo từng sự kiện
+  // Đếm số lượng sinh viên đã được duyệt tham gia từ các sự kiện đã mở trong RAM
+  const loadedEventIdSet = useMemo(() => {
+    const set = new Set<string>();
+    participations.forEach((p) => set.add(p.eventId));
+    return set;
+  }, [participations]);
+
   const approvedCountByEventId = useMemo(() => {
     const map: Record<string, number> = {};
     participations.forEach((p) => {
@@ -115,16 +128,50 @@ export const AdminSemestersEvents: React.FC = () => {
   }, [participations]);
 
   const totalRecordCountByEventId = useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, number> = { ...eventParticipationCounts };
+    const ramCounts: Record<string, number> = {};
     participations.forEach((p) => {
-      map[p.eventId] = (map[p.eventId] || 0) + 1;
+      ramCounts[p.eventId] = (ramCounts[p.eventId] || 0) + 1;
+    });
+    Object.entries(ramCounts).forEach(([eid, cnt]) => {
+      if (map[eid] === undefined) {
+        map[eid] = cnt;
+      }
     });
     return map;
-  }, [participations]);
+  }, [participations, eventParticipationCounts]);
 
   const filteredEvents = useMemo(() => {
     return events.filter((e) => !selectedSemesterId || e.semesterId === selectedSemesterId);
   }, [events, selectedSemesterId]);
+
+  const filteredEventIdsKey = useMemo(
+    () => filteredEvents.map((e) => e.id).join('|'),
+    [filteredEvents]
+  );
+
+  // Đếm số lượng SV của từng sự kiện trong học kỳ đang chọn bằng getCountFromServer() (1 read / 1.000 docs)
+  useEffect(() => {
+    if (!filteredEventIdsKey) return;
+    const ids = filteredEventIdsKey.split('|').filter(Boolean);
+    void ensureEventParticipationCounts(ids);
+  }, [filteredEventIdsKey, ensureEventParticipationCounts]);
+
+  const handleRefreshEvents = async () => {
+    setRefreshingList(true);
+    try {
+      await refreshSemesters(true);
+      if (selectedSemesterId) {
+        await ensureSemesterEventsLoaded(selectedSemesterId, { force: true });
+      }
+      const ids = filteredEventIdsKey.split('|').filter(Boolean);
+      if (ids.length > 0) {
+        await ensureEventParticipationCounts(ids, { force: true });
+      }
+    } finally {
+      setRefreshingList(false);
+    }
+  };
 
   const groupedEvents = useMemo(
     () => groupEventsByGroupId(filteredEvents, serverNow),
@@ -548,7 +595,18 @@ export const AdminSemestersEvents: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={refreshingList || eventsLoading}
+            onClick={() => void handleRefreshEvents()}
+            className="h-10 px-3.5 text-xs font-semibold text-[#57534E] bg-[#FAF7F5] hover:bg-[#FFF7ED] hover:text-[#9A3412] border border-[#EFE6E0] rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshingList || eventsLoading ? 'animate-spin' : ''}`}
+            />
+            <span>Làm mới</span>
+          </button>
           <button
             type="button"
             onClick={openCreateEventModal}
@@ -665,7 +723,9 @@ export const AdminSemestersEvents: React.FC = () => {
                         <span className={statusMeta.tone}>{statusMeta.label}</span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-[#1C1917] whitespace-nowrap">
-                        {approvedCount} / {totalCount} {item.isMultiSession ? 'lượt' : 'SV'}
+                        {item.sessions.every((s) => loadedEventIdSet.has(s.id))
+                          ? `${approvedCount} / ${totalCount} ${item.isMultiSession ? 'lượt' : 'SV'}`
+                          : `${totalCount} ${item.isMultiSession ? 'lượt' : 'SV'}`}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
@@ -1270,9 +1330,11 @@ export const AdminSemestersEvents: React.FC = () => {
             </p>
             <div className="bg-[#FAF7F5] border border-[#EFE6E0] rounded-xl p-3.5 text-xs text-[#78716C] space-y-1.5 mb-5">
               <div>
-                • SV đã duyệt:{' '}
+                • {loadedEventIdSet.has(eventToFinalize.id) ? 'SV đã duyệt' : 'Tổng SV đăng ký'}:{' '}
                 <strong className="font-mono text-[#1C1917]">
-                  {approvedCountByEventId[eventToFinalize.id] || 0} SV
+                  {loadedEventIdSet.has(eventToFinalize.id)
+                    ? `${approvedCountByEventId[eventToFinalize.id] || 0} / ${totalRecordCountByEventId[eventToFinalize.id] || 0} SV`
+                    : `${totalRecordCountByEventId[eventToFinalize.id] || 0} SV`}
                 </strong>
               </div>
               <div>

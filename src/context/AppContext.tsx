@@ -17,22 +17,33 @@ import {
   doc,
   DocumentData,
   documentId,
+  endAt,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  QueryConstraint,
   QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
   startAfter,
+  startAt,
   Timestamp,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase/config';
+import {
+  auth,
+  db,
+  FIRESTORE_QUOTA_EXCEEDED_USER_MESSAGE,
+  handleFirestoreError,
+  isFirestoreQuotaExceededError,
+  OperationType,
+} from '../firebase/config';
 import {
   AppealCategory,
   AppealDoc,
@@ -92,10 +103,22 @@ import {
   getSessionDisplayLabel,
 } from '../utils/multiSessionEvents';
 import {
-  ADMIN_USERS_FIRESTORE_PAGE_SIZE,
-  ADMIN_USERS_MAX_PAGES,
-  collectAllCursorPages,
-} from '../utils/userListPagination';
+  classifyUserSearchInput,
+  clearCachedFinalizedEvents,
+  clearCachedSemesters,
+  clearCachedStudentProfile,
+  mergeAppealsByStatus,
+  mergeEventsForSemester,
+  mergeParticipationsForEvent,
+  readCachedFinalizedEvents,
+  readCachedSemesters,
+  readCachedStudentProfile,
+  upsertEventInList,
+  upsertParticipationInList,
+  writeCachedFinalizedEvents,
+  writeCachedSemesters,
+  writeCachedStudentProfile,
+} from '../utils/firestoreQuotaCache';
 
 export interface OnboardingPendingInfo {
   uid: string;
@@ -125,8 +148,50 @@ interface AppContextValue {
   selectedSemesterId: string;
   setSelectedSemesterId: (id: string) => void;
   events: EventDoc[];
+  eventsLoading: boolean;
   users: UserDoc[];
   usersLoading: boolean;
+  adminUsersStats: { totalUsers: number | null; adminCount: number | null };
+  eventParticipationCounts: Record<string, number>;
+  appealStatusCounts: { approved: number | null; rejected: number | null };
+  processedAppealsLoading: boolean;
+  processedAppealsHasMore: { approved: boolean; rejected: boolean };
+  refreshSemesters: (force?: boolean) => Promise<void>;
+  ensureSemesterEventsLoaded: (semesterId: string, options?: { force?: boolean }) => Promise<void>;
+  refreshEventById: (eventId: string) => Promise<EventDoc | null>;
+  ensureEventParticipationCounts: (
+    eventIds: string[],
+    options?: { force?: boolean }
+  ) => Promise<void>;
+  subscribeToEventParticipations: (eventId: string) => () => void;
+  fetchSingleParticipation: (
+    eventId: string,
+    studentCode: string
+  ) => Promise<ParticipationDoc | null>;
+  fetchStudentParticipationsForAdmin: (
+    studentCode: string,
+    options?: { force?: boolean }
+  ) => Promise<ParticipationDoc[]>;
+  ensureAppealHistoryCounts: (force?: boolean) => Promise<void>;
+  loadProcessedAppeals: (
+    status: 'approved' | 'rejected',
+    options?: { loadMore?: boolean; force?: boolean }
+  ) => Promise<void>;
+  fetchAdminUsersCounts: (force?: boolean) => Promise<{ totalUsers: number; adminCount: number }>;
+  fetchAdminUsersPage: (params: {
+    pageSize?: number;
+    cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    searchQuery?: string;
+    classFilter?: string;
+    roleFilter?: 'ALL' | UserRole;
+  }) => Promise<{
+    items: UserDoc[];
+    lastCursor: QueryDocumentSnapshot<DocumentData> | null;
+    hasMore: boolean;
+    queryMode: 'exact_code' | 'code_prefix' | 'class_filter' | 'role_filter' | 'default_page';
+  }>;
+  lookupUserByStudentCode: (studentCode: string) => Promise<UserDoc | null>;
+  refreshStudentPortalData: (semesterId?: string) => Promise<void>;
   refreshUsers: () => Promise<void>;
   participations: ParticipationDoc[];
   appeals: AppealDoc[];
@@ -997,11 +1062,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [events, setEvents] = useState<EventDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_EVENTS : []
   );
+  const [eventsLoading, setEventsLoading] = useState<boolean>(false);
   const [users, setUsers] = useState<UserDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_USERS : []
   );
   const [usersLoading, setUsersLoading] = useState<boolean>(false);
-  const usersFetchRunIdRef = useRef<number>(0);
+  const [adminUsersStats, setAdminUsersStats] = useState<{
+    totalUsers: number | null;
+    adminCount: number | null;
+  }>(() =>
+    autostartMode
+      ? {
+          totalUsers: INITIAL_DEMO_USERS.length,
+          adminCount: INITIAL_DEMO_USERS.filter((u) => u.role === 'admin').length,
+        }
+      : { totalUsers: null, adminCount: null }
+  );
+  const [eventParticipationCounts, setEventParticipationCounts] = useState<Record<string, number>>(
+    () => {
+      if (!autostartMode) return {};
+      const counts: Record<string, number> = {};
+      INITIAL_DEMO_PARTICIPATIONS.forEach((p) => {
+        counts[p.eventId] = (counts[p.eventId] || 0) + 1;
+      });
+      return counts;
+    }
+  );
+  const [appealStatusCounts, setAppealStatusCounts] = useState<{
+    approved: number | null;
+    rejected: number | null;
+  }>(() =>
+    autostartMode
+      ? {
+          approved: INITIAL_DEMO_APPEALS.filter((a) => a.status === 'approved').length,
+          rejected: INITIAL_DEMO_APPEALS.filter((a) => a.status === 'rejected').length,
+        }
+      : { approved: null, rejected: null }
+  );
+  const [processedAppealsLoading, setProcessedAppealsLoading] = useState<boolean>(false);
+  const [processedAppealsHasMore, setProcessedAppealsHasMore] = useState<{
+    approved: boolean;
+    rejected: boolean;
+  }>({ approved: false, rejected: false });
+
   const [participations, setParticipations] = useState<ParticipationDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_PARTICIPATIONS : []
   );
@@ -1009,66 +1112,880 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     autostartMode ? INITIAL_DEMO_APPEALS : []
   );
 
+  // Refs quản lý RAM cache để chuyển tab / học kỳ không gọi lại Firestore dư thừa
+  const loadedEventSemestersRef = useRef<Set<string>>(new Set());
+  const eventCountFetchedRef = useRef<Set<string>>(new Set());
+  const loadedStudentParticipationsRef = useRef<Set<string>>(new Set());
+  const adminUsersCountsLoadedRef = useRef<boolean>(false);
+  const appealHistoryCountsLoadedRef = useRef<boolean>(false);
+  const processedAppealsLoadedRef = useRef<{ approved: boolean; rejected: boolean }>({
+    approved: false,
+    rejected: false,
+  });
+  const processedAppealsCursorRef = useRef<{
+    approved: QueryDocumentSnapshot<DocumentData> | null;
+    rejected: QueryDocumentSnapshot<DocumentData> | null;
+  }>({ approved: null, rejected: null });
+  const semestersRef = useRef<SemesterDoc[]>(semesters);
+  semestersRef.current = semesters;
+  const usersRef = useRef<UserDoc[]>(users);
+  usersRef.current = users;
+  const participationsRef = useRef<ParticipationDoc[]>(participations);
+  participationsRef.current = participations;
+  const eventsRef = useRef<EventDoc[]>(events);
+  eventsRef.current = events;
+
+  const mapSemesterDoc = useCallback((id: string, data: DocumentData): SemesterDoc => {
+    return {
+      id,
+      name: String(data.name || ''),
+      isCurrent: Boolean(data.isCurrent),
+      createdAt: data.createdAt || null,
+    };
+  }, []);
+
+  const mapEventDoc = useCallback((id: string, data: DocumentData): EventDoc => {
+    return {
+      id,
+      title: String(data.title || ''),
+      semesterId: String(data.semesterId || ''),
+      eventDate: data.eventDate,
+      points: cleanDecimalPoints(data.points),
+      description: String(data.description || ''),
+      status: (data.status as EventStatus) || 'upcoming',
+      isRegistrationOpen:
+        typeof data.isRegistrationOpen === 'boolean'
+          ? data.isRegistrationOpen
+          : data.status === 'upcoming' || data.status === 'ongoing',
+      registrationStartAt: data.registrationStartAt || null,
+      registrationEndAt: data.registrationEndAt || null,
+      isCheckInOpen: Boolean(data.isCheckInOpen),
+      isCheckOutOpen: Boolean(data.isCheckOutOpen),
+      checkInStartAt: data.checkInStartAt || null,
+      checkInEndAt: data.checkInEndAt || null,
+      checkInDurationMinutes:
+        typeof data.checkInDurationMinutes === 'number' ? data.checkInDurationMinutes : null,
+      checkOutStartAt: data.checkOutStartAt || null,
+      checkOutEndAt: data.checkOutEndAt || null,
+      checkOutDurationMinutes:
+        typeof data.checkOutDurationMinutes === 'number' ? data.checkOutDurationMinutes : null,
+      finalizedAt: data.finalizedAt || null,
+      imagesExpireAt: data.imagesExpireAt || null,
+      imagesPurgedAt: data.imagesPurgedAt || null,
+      createdAt: data.createdAt || null,
+      groupId:
+        typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null,
+      groupTitle:
+        typeof data.groupTitle === 'string' && data.groupTitle.trim()
+          ? data.groupTitle.trim()
+          : null,
+      sessionLabel:
+        typeof data.sessionLabel === 'string' && data.sessionLabel.trim()
+          ? data.sessionLabel.trim()
+          : null,
+      sessionOrder: typeof data.sessionOrder === 'number' ? data.sessionOrder : null,
+    };
+  }, []);
+
+  const mapParticipationDoc = useCallback((id: string, data: DocumentData): ParticipationDoc => {
+    return {
+      id,
+      eventId: String(data.eventId || ''),
+      semesterId: String(data.semesterId || ''),
+      studentCode: String(data.studentCode || ''),
+      fullName: String(data.fullName || ''),
+      className: String(data.className || ''),
+      note: String(data.note || ''),
+      source: data.source || 'excel_import',
+      status: data.status || 'approved',
+      registeredAt: data.registeredAt || null,
+      checkInPhotoPath: data.checkInPhotoPath || null,
+      checkInPhotoUrl: data.checkInPhotoUrl || null,
+      checkInPhotoPublicId: data.checkInPhotoPublicId || data.checkInPhotoPath || null,
+      checkInAt: data.checkInAt || null,
+      checkInStatus: (data.checkInStatus as MilestoneReviewStatus) || null,
+      checkOutPhotoPath: data.checkOutPhotoPath || null,
+      checkOutPhotoUrl: data.checkOutPhotoUrl || null,
+      checkOutPhotoPublicId: data.checkOutPhotoPublicId || data.checkOutPhotoPath || null,
+      checkOutAt: data.checkOutAt || null,
+      checkOutStatus: (data.checkOutStatus as MilestoneReviewStatus) || null,
+      attendanceLevel: (data.attendanceLevel as AttendanceLevel) || null,
+      customMaxPoints:
+        typeof data.customMaxPoints === 'number' ? cleanDecimalPoints(data.customMaxPoints) : null,
+      earnedPoints:
+        typeof data.earnedPoints === 'number' ? cleanDecimalPoints(data.earnedPoints) : null,
+      reviewedBy: data.reviewedBy || null,
+      reviewedAt: data.reviewedAt || null,
+    };
+  }, []);
+
+  const mapAppealDoc = useCallback((id: string, data: DocumentData): AppealDoc => {
+    return {
+      id,
+      eventId: String(data.eventId || ''),
+      semesterId: String(data.semesterId || ''),
+      eventTitle: String(data.eventTitle || ''),
+      studentCode: String(data.studentCode || ''),
+      fullName: String(data.fullName || ''),
+      className: String(data.className || ''),
+      attemptNumber: data.attemptNumber === 2 ? 2 : 1,
+      category: (data.category as AppealCategory) || 'other',
+      reason: String(data.reason || ''),
+      evidencePhotoUrls: Array.isArray(data.evidencePhotoUrls)
+        ? data.evidencePhotoUrls.filter((u): u is string => typeof u === 'string').slice(0, 2)
+        : [],
+      evidencePhotoPublicIds: Array.isArray(data.evidencePhotoPublicIds)
+        ? data.evidencePhotoPublicIds.filter((u): u is string => typeof u === 'string').slice(0, 2)
+        : [],
+      evidencePhotoPaths: Array.isArray(data.evidencePhotoPaths)
+        ? data.evidencePhotoPaths.filter((u): u is string => typeof u === 'string').slice(0, 2)
+        : [],
+      status: (data.status as AppealStatus) || 'pending',
+      adminResponse: typeof data.adminResponse === 'string' ? data.adminResponse : null,
+      resolvedAttendanceLevel: (data.resolvedAttendanceLevel as AttendanceLevel) || null,
+      resolvedEarnedPoints:
+        typeof data.resolvedEarnedPoints === 'number'
+          ? cleanDecimalPoints(data.resolvedEarnedPoints)
+          : null,
+      reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,
+      reviewedAt: data.reviewedAt || null,
+      createdAt: data.createdAt || null,
+    };
+  }, []);
+
+  const mapUserDoc = useCallback((id: string, data: DocumentData): UserDoc => {
+    return {
+      studentCode: id,
+      uid: data.uid ?? null,
+      email: String(data.email || ''),
+      fullName: String(data.fullName || ''),
+      className: String(data.className || ''),
+      role: (data.role as UserRole) || 'student',
+      promotedBy: data.promotedBy ?? null,
+      updatedAt: data.updatedAt || null,
+    };
+  }, []);
+
+  const resetRamCaches = useCallback(() => {
+    loadedEventSemestersRef.current.clear();
+    eventCountFetchedRef.current.clear();
+    loadedStudentParticipationsRef.current.clear();
+    adminUsersCountsLoadedRef.current = false;
+    appealHistoryCountsLoadedRef.current = false;
+    processedAppealsLoadedRef.current = { approved: false, rejected: false };
+    processedAppealsCursorRef.current = { approved: null, rejected: null };
+  }, []);
+
   /**
-   * Tải đầy đủ danh sách hồ sơ sinh viên cho màn hình Admin theo từng lô 1.000 bản ghi (orderBy(documentId) + startAfter),
-   * loại bỏ tình trạng bị cắt mất sinh viên vượt mốc 1.000 (như khối mã DT...).
+   * Tải danh sách Học kỳ 1 lần bằng getDocs (ưu tiên đọc từ sessionStorage khi không ép làm mới)
    */
-  const fetchAllUsersForAdmin = useCallback(async () => {
-    if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') {
-      return;
-    }
-    const runId = ++usersFetchRunIdRef.current;
-    setUsersLoading(true);
-    try {
-      const allUsers = await collectAllCursorPages<UserDoc, QueryDocumentSnapshot<DocumentData>>({
-        pageSize: ADMIN_USERS_FIRESTORE_PAGE_SIZE,
-        maxPages: ADMIN_USERS_MAX_PAGES,
-        isCancelled: () => usersFetchRunIdRef.current !== runId,
-        fetchPage: async (cursor, pageSize) => {
-          const usersPageQuery = cursor
-            ? query(
-                collection(db, 'users'),
-                orderBy(documentId()),
-                startAfter(cursor),
-                limit(pageSize)
-              )
-            : query(collection(db, 'users'), orderBy(documentId()), limit(pageSize));
-          const snap = await getDocs(usersPageQuery);
-          const pageItems: UserDoc[] = snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              studentCode: d.id,
-              uid: data.uid ?? null,
-              email: String(data.email || ''),
-              fullName: String(data.fullName || ''),
-              className: String(data.className || ''),
-              role: (data.role as UserRole) || 'student',
-              promotedBy: data.promotedBy ?? null,
-              updatedAt: data.updatedAt || null,
-            };
+  const refreshSemesters = useCallback(
+    async (force: boolean = false) => {
+      if (isDemoMode || !authReady || !currentUser) return;
+      if (!force) {
+        const cached = readCachedSemesters();
+        if (cached && cached.length > 0) {
+          setSemesters(cached);
+          setSelectedSemesterId((prev) => {
+            if (prev && cached.some((s) => s.id === prev)) return prev;
+            const current = cached.find((s) => s.isCurrent);
+            return current ? current.id : cached[0]?.id || '';
+          });
+          return;
+        }
+      }
+      try {
+        const snap = await getDocs(query(collection(db, 'semesters'), limit(50)));
+        const list = snap.docs.map((d) => mapSemesterDoc(d.id, d.data()));
+        setSemesters(list);
+        writeCachedSemesters(list);
+        setSelectedSemesterId((prev) => {
+          if (prev && list.some((s) => s.id === prev)) return prev;
+          const current = list.find((s) => s.isCurrent);
+          return current ? current.id : list[0]?.id || '';
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'semesters');
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapSemesterDoc]
+  );
+
+  /**
+   * Tải danh sách sự kiện theo đúng 1 học kỳ (single-field where('semesterId', '==', semesterId), không cần Composite Index).
+   * - Giữ kết quả trong RAM theo từng học kỳ để chuyển tab không gọi lại Firestore.
+   * - Với học kỳ cũ đã chốt (không phải học kỳ hiện tại) ở góc nhìn Sinh viên, tận dụng cache sessionStorage cho sự kiện finalized.
+   * - Với học kỳ hiện tại, luôn đọc tươi từ Firestore lần đầu mở/F5 để trạng thái cổng Check-in/Check-out không bị trễ.
+   */
+  const ensureSemesterEventsLoaded = useCallback(
+    async (semesterId: string, options?: { force?: boolean }) => {
+      const cleanId = semesterId.trim();
+      if (!cleanId || isDemoMode || !authReady || !currentUser) return;
+      const force = Boolean(options?.force);
+
+      if (!force && loadedEventSemestersRef.current.has(cleanId)) {
+        return;
+      }
+
+      const targetSem = semestersRef.current.find((s) => s.id === cleanId);
+      const isPastSemesterForStudent =
+        currentUser.role !== 'admin' && Boolean(targetSem) && !targetSem?.isCurrent;
+
+      if (!force && isPastSemesterForStudent) {
+        const cachedFinalized = readCachedFinalizedEvents(cleanId);
+        if (cachedFinalized && cachedFinalized.length > 0) {
+          setEvents((prev) => mergeEventsForSemester(prev, cleanId, cachedFinalized));
+          loadedEventSemestersRef.current.add(cleanId);
+          return;
+        }
+      }
+
+      setEventsLoading(true);
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'events'), where('semesterId', '==', cleanId), limit(200))
+        );
+        const list = snap.docs.map((d) => mapEventDoc(d.id, d.data()));
+        setEvents((prev) => mergeEventsForSemester(prev, cleanId, list));
+        loadedEventSemestersRef.current.add(cleanId);
+        // Chỉ lưu đệm các sự kiện đã chốt (finalized) khi toàn bộ học kỳ đó đã chốt
+        if (list.length > 0 && list.every((e) => e.status === 'finalized')) {
+          writeCachedFinalizedEvents(cleanId, list);
+        } else {
+          clearCachedFinalizedEvents(cleanId);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'events');
+      } finally {
+        setEventsLoading(false);
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapEventDoc]
+  );
+
+  /**
+   * Đọc tươi đúng 1 sự kiện bằng getDoc (tốn 1 lượt đọc) — dùng khi Sinh viên mở chi tiết sự kiện đang chạy
+   * để đảm bảo trạng thái mở/đóng cổng Check-in/Check-out luôn cập nhật ngay, hoặc khi Admin mở đơn phúc khảo của học kỳ cũ.
+   */
+  const refreshEventById = useCallback(
+    async (eventId: string): Promise<EventDoc | null> => {
+      const cleanId = eventId.trim();
+      if (!cleanId) return null;
+      if (isDemoMode) {
+        return eventsRef.current.find((e) => e.id === cleanId) || null;
+      }
+      if (!authReady || !currentUser) return null;
+      try {
+        const snap = await getDoc(doc(db, 'events', cleanId));
+        if (!snap.exists()) return null;
+        const mapped = mapEventDoc(snap.id, snap.data());
+        setEvents((prev) => upsertEventInList(prev, mapped));
+        return mapped;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `events/${cleanId}`);
+        return null;
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapEventDoc]
+  );
+
+  /**
+   * Đếm số lượng sinh viên tham gia/đăng ký của từng sự kiện bằng getCountFromServer()
+   * (1 lượt đọc / 1.000 bản ghi, single-field where('eventId', '==', id), không cần Composite Index).
+   */
+  const ensureEventParticipationCounts = useCallback(
+    async (eventIds: string[], options?: { force?: boolean }) => {
+      if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') return;
+      const force = Boolean(options?.force);
+      const uniqueIds = Array.from(new Set(eventIds.map((id) => id.trim()).filter(Boolean)));
+      const toFetch = force
+        ? uniqueIds
+        : uniqueIds.filter((id) => !eventCountFetchedRef.current.has(id));
+      if (toFetch.length === 0) return;
+
+      const results = await Promise.all(
+        toFetch.map(async (evtId) => {
+          try {
+            const agg = await getCountFromServer(
+              query(collection(db, 'participations'), where('eventId', '==', evtId))
+            );
+            eventCountFetchedRef.current.add(evtId);
+            return [evtId, agg.data().count] as const;
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      const updates: Record<string, number> = {};
+      results.forEach((entry) => {
+        if (entry) {
+          updates[entry[0]] = entry[1];
+        }
+      });
+      if (Object.keys(updates).length > 0) {
+        setEventParticipationCounts((prev) => ({ ...prev, ...updates }));
+      }
+    },
+    [isDemoMode, authReady, currentUser]
+  );
+
+  /**
+   * REALTIME LISTENER #1 (DUY NHẤT CHO ĐIỂM DANH):
+   * Chỉ kích hoạt khi Admin đang mở màn hình Duyệt điểm danh của đúng 1 sự kiện (`eventId`),
+   * và bắt buộc trả về hàm unsubscribe() để dọn dẹp sạch sẽ khi đổi buổi hoặc rời màn hình.
+   */
+  const subscribeToEventParticipations = useCallback(
+    (eventId: string): (() => void) => {
+      const cleanId = eventId.trim();
+      if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin' || !cleanId) {
+        return () => {};
+      }
+      const q = query(
+        collection(db, 'participations'),
+        where('eventId', '==', cleanId),
+        limit(2000)
+      );
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs.map((d) => mapParticipationDoc(d.id, d.data()));
+          setParticipations((prev) => mergeParticipationsForEvent(prev, cleanId, list));
+          eventCountFetchedRef.current.add(cleanId);
+          setEventParticipationCounts((prev) => ({ ...prev, [cleanId]: list.length }));
+        },
+        (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            console.warn('Firestore quota exceeded on event participations listener:', cleanId);
+            return;
+          }
+          try {
+            handleFirestoreError(err, OperationType.LIST, `participations/event:${cleanId}`);
+          } catch {
+            // Đã ghi nhận lỗi có cấu trúc; tránh uncaught error trong callback onSnapshot
+          }
+        }
+      );
+      return unsub;
+    },
+    [isDemoMode, authReady, currentUser, mapParticipationDoc]
+  );
+
+  /**
+   * Đọc đúng 1 bản ghi participation bằng getDoc (dùng khi Admin mở modal đối chiếu Phúc khảo)
+   */
+  const fetchSingleParticipation = useCallback(
+    async (eventId: string, studentCode: string): Promise<ParticipationDoc | null> => {
+      const code = normalizeStudentCode(studentCode);
+      const partId = `${eventId.trim()}_${code}`;
+      const existing = participationsRef.current.find((p) => p.id === partId);
+      if (isDemoMode) return existing || null;
+      if (!authReady || !currentUser) return null;
+      try {
+        const snap = await getDoc(doc(db, 'participations', partId));
+        if (!snap.exists()) return null;
+        const mapped = mapParticipationDoc(snap.id, snap.data());
+        setParticipations((prev) => upsertParticipationInList(prev, mapped));
+        return mapped;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `participations/${partId}`);
+        return null;
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapParticipationDoc]
+  );
+
+  /**
+   * Tải lười lịch sử tham gia của đúng 1 sinh viên khi Admin bấm "Hồ sơ" ở trang Sinh viên & Phân quyền
+   */
+  const fetchStudentParticipationsForAdmin = useCallback(
+    async (studentCode: string, options?: { force?: boolean }): Promise<ParticipationDoc[]> => {
+      const code = normalizeStudentCode(studentCode);
+      if (!code) return [];
+      if (isDemoMode) {
+        return participationsRef.current.filter((p) => p.studentCode === code);
+      }
+      if (!authReady || !currentUser || currentUser.role !== 'admin') return [];
+      const force = Boolean(options?.force);
+      if (!force && loadedStudentParticipationsRef.current.has(code)) {
+        return participationsRef.current.filter((p) => p.studentCode === code);
+      }
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'participations'), where('studentCode', '==', code), limit(200))
+        );
+        const list = snap.docs.map((d) => mapParticipationDoc(d.id, d.data()));
+        loadedStudentParticipationsRef.current.add(code);
+        setParticipations((prev) => {
+          const fetchedIds = new Set(list.map((p) => p.id));
+          const kept = prev.filter((p) => p.studentCode !== code && !fetchedIds.has(p.id));
+          return [...list, ...kept];
+        });
+        return list;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `participations/student:${code}`);
+        return [];
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapParticipationDoc]
+  );
+
+  /**
+   * Đếm số đơn phúc khảo Đã chấp nhận / Đã từ chối bằng getCountFromServer()
+   */
+  const ensureAppealHistoryCounts = useCallback(
+    async (force: boolean = false) => {
+      if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') return;
+      if (!force && appealHistoryCountsLoadedRef.current) return;
+      try {
+        const [approvedAgg, rejectedAgg] = await Promise.all([
+          getCountFromServer(query(collection(db, 'appeals'), where('status', '==', 'approved'))),
+          getCountFromServer(query(collection(db, 'appeals'), where('status', '==', 'rejected'))),
+        ]);
+        appealHistoryCountsLoadedRef.current = true;
+        setAppealStatusCounts({
+          approved: approvedAgg.data().count,
+          rejected: rejectedAgg.data().count,
+        });
+      } catch {
+        // Không làm vỡ UI nếu đếm tạm lỗi
+      }
+    },
+    [isDemoMode, authReady, currentUser]
+  );
+
+  /**
+   * Tải lười + phân trang lịch sử đơn phúc khảo đã xử lý (approved / rejected) bằng getDocs
+   * (single-field where('status', '==', status) + startAfter cursor -> không cần Composite Index).
+   */
+  const loadProcessedAppeals = useCallback(
+    async (
+      status: 'approved' | 'rejected',
+      options?: { loadMore?: boolean; force?: boolean }
+    ) => {
+      if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') return;
+      const loadMore = Boolean(options?.loadMore);
+      const force = Boolean(options?.force);
+      const PAGE_SIZE = 50;
+
+      if (!loadMore && !force && processedAppealsLoadedRef.current[status]) {
+        return;
+      }
+      const cursor = loadMore ? processedAppealsCursorRef.current[status] : null;
+      if (loadMore && !cursor) {
+        return;
+      }
+
+      setProcessedAppealsLoading(true);
+      try {
+        const constraints: QueryConstraint[] = [where('status', '==', status)];
+        if (cursor) {
+          constraints.push(startAfter(cursor));
+        }
+        constraints.push(limit(PAGE_SIZE + 1));
+
+        const snap = await getDocs(query(collection(db, 'appeals'), ...constraints));
+        const hasMore = snap.docs.length > PAGE_SIZE;
+        const pageDocs = hasMore ? snap.docs.slice(0, PAGE_SIZE) : snap.docs;
+        const list = pageDocs.map((d) => mapAppealDoc(d.id, d.data()));
+
+        processedAppealsCursorRef.current[status] =
+          pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null;
+        processedAppealsLoadedRef.current[status] = true;
+        setProcessedAppealsHasMore((prev) => ({ ...prev, [status]: hasMore }));
+        setAppeals((prev) =>
+          mergeAppealsByStatus(prev, status, list, loadMore ? 'append' : 'replace')
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `appeals/${status}`);
+      } finally {
+        setProcessedAppealsLoading(false);
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapAppealDoc]
+  );
+
+  /**
+   * Đếm tổng số hồ sơ & số Admin bằng getCountFromServer() (1 lượt đọc / 1.000 bản ghi)
+   */
+  const fetchAdminUsersCounts = useCallback(
+    async (force: boolean = false): Promise<{ totalUsers: number; adminCount: number }> => {
+      if (isDemoMode) {
+        const total = usersRef.current.length;
+        const admins = usersRef.current.filter((u) => u.role === 'admin').length;
+        setAdminUsersStats({ totalUsers: total, adminCount: admins });
+        return { totalUsers: total, adminCount: admins };
+      }
+      if (!authReady || !currentUser || currentUser.role !== 'admin') {
+        return { totalUsers: 0, adminCount: 0 };
+      }
+      if (
+        !force &&
+        adminUsersCountsLoadedRef.current &&
+        adminUsersStats.totalUsers !== null &&
+        adminUsersStats.adminCount !== null
+      ) {
+        return {
+          totalUsers: adminUsersStats.totalUsers,
+          adminCount: adminUsersStats.adminCount,
+        };
+      }
+      try {
+        const [totalAgg, adminAgg] = await Promise.all([
+          getCountFromServer(collection(db, 'users')),
+          getCountFromServer(query(collection(db, 'users'), where('role', '==', 'admin'))),
+        ]);
+        const stats = {
+          totalUsers: totalAgg.data().count,
+          adminCount: adminAgg.data().count,
+        };
+        adminUsersCountsLoadedRef.current = true;
+        setAdminUsersStats(stats);
+        return stats;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'users');
+        return {
+          totalUsers: adminUsersStats.totalUsers ?? 0,
+          adminCount: adminUsersStats.adminCount ?? 0,
+        };
+      }
+    },
+    [isDemoMode, authReady, currentUser, adminUsersStats.totalUsers, adminUsersStats.adminCount]
+  );
+
+  /**
+   * Phân trang phía server cho trang Sinh viên & Phân quyền (`users`):
+   * - Tìm chính xác MSSV -> getDoc(doc(db, 'users', code)) tốn đúng 1 lượt đọc.
+   * - Tìm theo tiền tố MSSV (VD: DT07) -> orderBy(documentId()) + startAt/endAt + limit (không cần Composite Index).
+   * - Lọc theo Lớp -> where('className', '==', className) + limit (lọc role ở client nếu chọn cả 2 để tránh Composite Index).
+   * - Lọc theo Quyền -> where('role', '==', role) + limit.
+   * - Mặc định -> orderBy(documentId()) + startAfter(cursor) + limit(50).
+   */
+  const fetchAdminUsersPage = useCallback(
+    async (params: {
+      pageSize?: number;
+      cursor?: QueryDocumentSnapshot<DocumentData> | null;
+      searchQuery?: string;
+      classFilter?: string;
+      roleFilter?: 'ALL' | UserRole;
+    }): Promise<{
+      items: UserDoc[];
+      lastCursor: QueryDocumentSnapshot<DocumentData> | null;
+      hasMore: boolean;
+      queryMode: 'exact_code' | 'code_prefix' | 'class_filter' | 'role_filter' | 'default_page';
+    }> => {
+      const pageSize = Math.max(10, Math.min(100, params.pageSize ?? 50));
+      const cleanClass = (params.classFilter || '').trim().toUpperCase();
+      const roleFilter = params.roleFilter || 'ALL';
+      const searchClass = classifyUserSearchInput(params.searchQuery || '');
+
+      if (isDemoMode) {
+        let filtered = [...usersRef.current].sort((a, b) =>
+          a.studentCode.localeCompare(b.studentCode)
+        );
+        if (cleanClass && cleanClass !== 'ALL') {
+          filtered = filtered.filter((u) => u.className.toUpperCase() === cleanClass);
+        }
+        if (roleFilter !== 'ALL') {
+          filtered = filtered.filter((u) => u.role === roleFilter);
+        }
+        if (searchClass.mode === 'exact_student_code') {
+          filtered = filtered.filter((u) => u.studentCode === searchClass.studentCode);
+        } else if (searchClass.mode === 'student_code_prefix') {
+          filtered = filtered.filter((u) => u.studentCode.startsWith(searchClass.prefix));
+        } else if (searchClass.mode === 'text_query') {
+          filtered = filtered.filter(
+            (u) =>
+              u.studentCode.toLowerCase().includes(searchClass.query) ||
+              u.fullName.toLowerCase().includes(searchClass.query) ||
+              u.className.toLowerCase().includes(searchClass.query) ||
+              u.email.toLowerCase().includes(searchClass.query)
+          );
+        }
+        return {
+          items: filtered.slice(0, pageSize),
+          lastCursor: null,
+          hasMore: filtered.length > pageSize,
+          queryMode:
+            searchClass.mode === 'exact_student_code'
+              ? 'exact_code'
+              : searchClass.mode === 'student_code_prefix'
+              ? 'code_prefix'
+              : cleanClass && cleanClass !== 'ALL'
+              ? 'class_filter'
+              : roleFilter !== 'ALL'
+              ? 'role_filter'
+              : 'default_page',
+        };
+      }
+
+      if (!authReady || !currentUser || currentUser.role !== 'admin') {
+        return { items: [], lastCursor: null, hasMore: false, queryMode: 'default_page' };
+      }
+
+      setUsersLoading(true);
+      try {
+        // 1. Tìm chính xác theo MSSV -> getDoc đúng 1 document (tốn 1 lượt đọc)
+        if (searchClass.mode === 'exact_student_code') {
+          const snap = await getDoc(doc(db, 'users', searchClass.studentCode));
+          const items: UserDoc[] = [];
+          if (snap.exists()) {
+            const mapped = mapUserDoc(snap.id, snap.data());
+            const matchesClass =
+              !cleanClass || cleanClass === 'ALL' || mapped.className.toUpperCase() === cleanClass;
+            const matchesRole = roleFilter === 'ALL' || mapped.role === roleFilter;
+            if (matchesClass && matchesRole) {
+              items.push(mapped);
+            }
+            setUsers((prev) => {
+              const filtered = prev.filter((u) => u.studentCode !== mapped.studentCode);
+              return [mapped, ...filtered];
+            });
+          }
+          return { items, lastCursor: null, hasMore: false, queryMode: 'exact_code' };
+        }
+
+        // 2. Tìm theo tiền tố MSSV (VD: DT07, CT11) -> orderBy(documentId()) + startAt/endAt
+        if (searchClass.mode === 'student_code_prefix') {
+          const constraints: QueryConstraint[] = [
+            orderBy(documentId()),
+            startAt(searchClass.prefix),
+            endAt(`${searchClass.prefix}\uf8ff`),
+          ];
+          if (params.cursor) {
+            constraints.push(startAfter(params.cursor));
+          }
+          constraints.push(limit(pageSize + 1));
+
+          const snap = await getDocs(query(collection(db, 'users'), ...constraints));
+          const hasMore = snap.docs.length > pageSize;
+          const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+          let items = pageDocs.map((d) => mapUserDoc(d.id, d.data()));
+          if (cleanClass && cleanClass !== 'ALL') {
+            items = items.filter((u) => u.className.toUpperCase() === cleanClass);
+          }
+          if (roleFilter !== 'ALL') {
+            items = items.filter((u) => u.role === roleFilter);
+          }
+          setUsers((prev) => {
+            const byCode = new Map(prev.map((u) => [u.studentCode, u]));
+            items.forEach((u) => byCode.set(u.studentCode, u));
+            return Array.from(byCode.values());
           });
           return {
-            items: pageItems,
-            lastCursor: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
-            rawCount: snap.docs.length,
+            items,
+            lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+            hasMore,
+            queryMode: 'code_prefix',
           };
-        },
-      });
+        }
 
-      if (usersFetchRunIdRef.current === runId) {
-        setUsers(allUsers);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'users');
-    } finally {
-      if (usersFetchRunIdRef.current === runId) {
+        // 3. Lọc theo Lớp -> single-field where('className', '==', className) + cursor pagination
+        if (cleanClass && cleanClass !== 'ALL') {
+          const constraints: QueryConstraint[] = [where('className', '==', cleanClass)];
+          if (params.cursor) {
+            constraints.push(startAfter(params.cursor));
+          }
+          constraints.push(limit(pageSize + 1));
+
+          const snap = await getDocs(query(collection(db, 'users'), ...constraints));
+          const hasMore = snap.docs.length > pageSize;
+          const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+          let items = pageDocs.map((d) => mapUserDoc(d.id, d.data()));
+          if (roleFilter !== 'ALL') {
+            items = items.filter((u) => u.role === roleFilter);
+          }
+          if (searchClass.mode === 'text_query') {
+            items = items.filter(
+              (u) =>
+                u.studentCode.toLowerCase().includes(searchClass.query) ||
+                u.fullName.toLowerCase().includes(searchClass.query) ||
+                u.email.toLowerCase().includes(searchClass.query)
+            );
+          }
+          items.sort((a, b) => a.studentCode.localeCompare(b.studentCode));
+          setUsers((prev) => {
+            const byCode = new Map(prev.map((u) => [u.studentCode, u]));
+            items.forEach((u) => byCode.set(u.studentCode, u));
+            return Array.from(byCode.values());
+          });
+          return {
+            items,
+            lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+            hasMore,
+            queryMode: 'class_filter',
+          };
+        }
+
+        // 4. Lọc theo Quyền (Admin / Sinh viên) -> single-field where('role', '==', roleFilter)
+        if (roleFilter !== 'ALL') {
+          const constraints: QueryConstraint[] = [where('role', '==', roleFilter)];
+          if (params.cursor) {
+            constraints.push(startAfter(params.cursor));
+          }
+          constraints.push(limit(pageSize + 1));
+
+          const snap = await getDocs(query(collection(db, 'users'), ...constraints));
+          const hasMore = snap.docs.length > pageSize;
+          const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+          let items = pageDocs.map((d) => mapUserDoc(d.id, d.data()));
+          if (searchClass.mode === 'text_query') {
+            items = items.filter(
+              (u) =>
+                u.studentCode.toLowerCase().includes(searchClass.query) ||
+                u.fullName.toLowerCase().includes(searchClass.query) ||
+                u.className.toLowerCase().includes(searchClass.query) ||
+                u.email.toLowerCase().includes(searchClass.query)
+            );
+          }
+          items.sort((a, b) => a.studentCode.localeCompare(b.studentCode));
+          setUsers((prev) => {
+            const byCode = new Map(prev.map((u) => [u.studentCode, u]));
+            items.forEach((u) => byCode.set(u.studentCode, u));
+            return Array.from(byCode.values());
+          });
+          return {
+            items,
+            lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+            hasMore,
+            queryMode: 'role_filter',
+          };
+        }
+
+        // 5. Mặc định -> phân trang phía server theo documentId()
+        const constraints: QueryConstraint[] = [orderBy(documentId())];
+        if (params.cursor) {
+          constraints.push(startAfter(params.cursor));
+        }
+        constraints.push(limit(pageSize + 1));
+
+        const snap = await getDocs(query(collection(db, 'users'), ...constraints));
+        const hasMore = snap.docs.length > pageSize;
+        const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+        let items = pageDocs.map((d) => mapUserDoc(d.id, d.data()));
+        if (searchClass.mode === 'text_query') {
+          items = items.filter(
+            (u) =>
+              u.studentCode.toLowerCase().includes(searchClass.query) ||
+              u.fullName.toLowerCase().includes(searchClass.query) ||
+              u.className.toLowerCase().includes(searchClass.query) ||
+              u.email.toLowerCase().includes(searchClass.query)
+          );
+        }
+        setUsers((prev) => {
+          const byCode = new Map(prev.map((u) => [u.studentCode, u]));
+          items.forEach((u) => byCode.set(u.studentCode, u));
+          return Array.from(byCode.values());
+        });
+        return {
+          items,
+          lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+          hasMore,
+          queryMode: 'default_page',
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'users');
+        return { items: [], lastCursor: null, hasMore: false, queryMode: 'default_page' };
+      } finally {
         setUsersLoading(false);
       }
-    }
-  }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role]);
+    },
+    [isDemoMode, authReady, currentUser, mapUserDoc]
+  );
 
   /**
-   * Đồng bộ hồ sơ người dùng với Firestore ngay khi user.emailVerified === true
+   * Tra cứu đúng 1 hồ sơ sinh viên theo MSSV (kiểm tra RAM trước, sau đó mới gọi getDoc tốn 1 lượt đọc)
+   */
+  const lookupUserByStudentCode = useCallback(
+    async (studentCode: string): Promise<UserDoc | null> => {
+      const code = normalizeStudentCode(studentCode);
+      if (!code) return null;
+      const inRam = usersRef.current.find((u) => u.studentCode === code);
+      if (inRam) return inRam;
+      if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') {
+        return null;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'users', code));
+        if (!snap.exists()) return null;
+        const mapped = mapUserDoc(snap.id, snap.data());
+        setUsers((prev) => {
+          const filtered = prev.filter((u) => u.studentCode !== mapped.studentCode);
+          return [mapped, ...filtered];
+        });
+        return mapped;
+      } catch {
+        return null;
+      }
+    },
+    [isDemoMode, authReady, currentUser, mapUserDoc]
+  );
+
+  /**
+   * Làm mới dữ liệu màn hình Sinh viên (dùng cho nút Làm mới thủ công — toàn bộ dùng getDocs 1 lần)
+   */
+  const refreshStudentPortalData = useCallback(
+    async (semesterId?: string) => {
+      if (isDemoMode || !authReady || !currentUser) return;
+      const code = normalizeStudentCode(currentUser.studentCode);
+      const targetSemId = (semesterId || selectedSemesterId || '').trim();
+
+      try {
+        clearCachedSemesters();
+        const [semSnap, partSnap, appealSnap] = await Promise.all([
+          getDocs(query(collection(db, 'semesters'), limit(50))),
+          getDocs(
+            query(collection(db, 'participations'), where('studentCode', '==', code), limit(200))
+          ),
+          getDocs(query(collection(db, 'appeals'), where('studentCode', '==', code), limit(200))),
+        ]);
+
+        const semList = semSnap.docs.map((d) => mapSemesterDoc(d.id, d.data()));
+        setSemesters(semList);
+        writeCachedSemesters(semList);
+
+        const resolvedSemId =
+          targetSemId && semList.some((s) => s.id === targetSemId)
+            ? targetSemId
+            : semList.find((s) => s.isCurrent)?.id || semList[0]?.id || '';
+
+        if (resolvedSemId) {
+          setSelectedSemesterId(resolvedSemId);
+          clearCachedFinalizedEvents(resolvedSemId);
+          const evtSnap = await getDocs(
+            query(collection(db, 'events'), where('semesterId', '==', resolvedSemId), limit(200))
+          );
+          const evtList = evtSnap.docs.map((d) => mapEventDoc(d.id, d.data()));
+          setEvents((prev) => mergeEventsForSemester(prev, resolvedSemId, evtList));
+          loadedEventSemestersRef.current.add(resolvedSemId);
+        }
+
+        setParticipations(partSnap.docs.map((d) => mapParticipationDoc(d.id, d.data())));
+        setAppeals(appealSnap.docs.map((d) => mapAppealDoc(d.id, d.data())));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'student_portal_refresh');
+      }
+    },
+    [
+      isDemoMode,
+      authReady,
+      currentUser,
+      selectedSemesterId,
+      mapSemesterDoc,
+      mapEventDoc,
+      mapParticipationDoc,
+      mapAppealDoc,
+    ]
+  );
+
+  // Giữ tương thích chữ ký refreshUsers (chỉ làm mới bộ đếm server thay vì tải toàn bộ 2.000+ users)
+  const refreshUsers = useCallback(async () => {
+    await fetchAdminUsersCounts(true);
+  }, [fetchAdminUsersCounts]);
+
+  /**
+   * Đồng bộ hồ sơ người dùng với Firestore ngay khi user.emailVerified === true.
+   * Tận dụng bộ nhớ đệm sessionStorage (TTL 10 phút) để sinh viên/admin nhấn F5 không đọc lặp lại users/{studentCode}.
    */
   const syncVerifiedUserWithFirestore = useCallback(async (firebaseUser: FirebaseUser) => {
     const check = validateAndExtractActvnEmail(firebaseUser.email);
@@ -1092,6 +2009,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setUnverifiedGateUser(null);
     const studentCode = check.studentCode;
+
+    // Kiểm tra bộ nhớ đệm sessionStorage trước khi gọi getDoc(users/{studentCode})
+    const cachedProfile = readCachedStudentProfile(studentCode, firebaseUser.uid);
+    if (cachedProfile) {
+      setCurrentUser(cachedProfile);
+      setOnboardingPending(null);
+      setViewModeState(cachedProfile.role === 'admin' ? 'admin' : 'student');
+      return;
+    }
+
     const userDocPath = `users/${studentCode}`;
     const userRef = doc(db, 'users', studentCode);
 
@@ -1125,6 +2052,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedAt: data.updatedAt ?? null,
         };
 
+        writeCachedStudentProfile(loadedUser);
         setCurrentUser(loadedUser);
         setOnboardingPending(null);
         setViewModeState(loadedUser.role === 'admin' ? 'admin' : 'student');
@@ -1153,6 +2081,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               promotedBy: null,
               updatedAt: Timestamp.now(),
             };
+            writeCachedStudentProfile(createdUser);
             setCurrentUser(createdUser);
             setOnboardingPending(null);
             setViewModeState('student');
@@ -1170,6 +2099,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        setCurrentUser(null);
+        setOnboardingPending(null);
+        setAuthError(FIRESTORE_QUOTA_EXCEEDED_USER_MESSAGE);
+        console.warn('Firestore quota exceeded while loading user profile:', userDocPath);
+        return;
+      }
       handleFirestoreError(err, OperationType.GET, userDocPath);
     }
   }, []);
@@ -1187,220 +2123,146 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      await syncVerifiedUserWithFirestore(firebaseUser);
-      setAuthReady(true);
+      try {
+        await syncVerifiedUserWithFirestore(firebaseUser);
+      } catch (err) {
+        setCurrentUser(null);
+        setOnboardingPending(null);
+        setAuthError(
+          isFirestoreQuotaExceededError(err) ? FIRESTORE_QUOTA_EXCEEDED_USER_MESSAGE : 'Lỗi !'
+        );
+      } finally {
+        setAuthReady(true);
+      }
     });
 
     return () => unsubscribe();
   }, [isDemoMode, syncVerifiedUserWithFirestore]);
 
-  // 2. Đồng bộ dữ liệu từ Firestore
+  // 2. Khởi tạo dữ liệu tối ưu Firestore Quota (tải 1 lần theo đúng phạm vi, KHÔNG tải tràn lan khi F5):
+  //    - Admin: KHÔNG tải users, KHÔNG tải 2.000 participations, KHÔNG tải 500 appeals lịch sử, KHÔNG tải events mọi học kỳ.
+  //             Chỉ tải semesters (getDocs / cache), events của học kỳ hiện tại (khi selectedSemesterId sẵn sàng),
+  //             và giữ đúng 1 realtime listener cho đơn phúc khảo đang chờ xử lý (status == 'pending').
+  //    - Sinh viên: Toàn bộ dùng getDocs 1 lần (semesters, participations của mình, appeals của mình, events học kỳ hiện tại).
   useEffect(() => {
     if (isDemoMode || !authReady || !currentUser) return;
 
-    const semQuery = query(collection(db, 'semesters'), limit(50));
-    const unsubSemesters = onSnapshot(
-      semQuery,
-      (snap) => {
-        const list: SemesterDoc[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            name: String(data.name || ''),
-            isCurrent: Boolean(data.isCurrent),
-            createdAt: data.createdAt || null,
-          };
-        });
-        setSemesters(list);
-        setSelectedSemesterId((prev) => {
-          if (prev && list.some((s) => s.id === prev)) return prev;
-          const current = list.find((s) => s.isCurrent);
-          return current ? current.id : list[0]?.id || '';
-        });
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'semesters')
-    );
+    let cancelled = false;
+    resetRamCaches();
 
-    const evtQuery = query(collection(db, 'events'), limit(200));
-    const unsubEvents = onSnapshot(
-      evtQuery,
-      (snap) => {
-        const list: EventDoc[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            title: String(data.title || ''),
-            semesterId: String(data.semesterId || ''),
-            eventDate: data.eventDate,
-            points: cleanDecimalPoints(data.points),
-            description: String(data.description || ''),
-            status: (data.status as EventStatus) || 'upcoming',
-            isRegistrationOpen:
-              typeof data.isRegistrationOpen === 'boolean'
-                ? data.isRegistrationOpen
-                : data.status === 'upcoming' || data.status === 'ongoing',
-            registrationStartAt: data.registrationStartAt || null,
-            registrationEndAt: data.registrationEndAt || null,
-            isCheckInOpen: Boolean(data.isCheckInOpen),
-            isCheckOutOpen: Boolean(data.isCheckOutOpen),
-            checkInStartAt: data.checkInStartAt || null,
-            checkInEndAt: data.checkInEndAt || null,
-            checkInDurationMinutes:
-              typeof data.checkInDurationMinutes === 'number'
-                ? data.checkInDurationMinutes
-                : null,
-            checkOutStartAt: data.checkOutStartAt || null,
-            checkOutEndAt: data.checkOutEndAt || null,
-            checkOutDurationMinutes:
-              typeof data.checkOutDurationMinutes === 'number'
-                ? data.checkOutDurationMinutes
-                : null,
-            finalizedAt: data.finalizedAt || null,
-            imagesExpireAt: data.imagesExpireAt || null,
-            imagesPurgedAt: data.imagesPurgedAt || null,
-            createdAt: data.createdAt || null,
-            groupId:
-              typeof data.groupId === 'string' && data.groupId.trim() ? data.groupId.trim() : null,
-            groupTitle:
-              typeof data.groupTitle === 'string' && data.groupTitle.trim()
-                ? data.groupTitle.trim()
-                : null,
-            sessionLabel:
-              typeof data.sessionLabel === 'string' && data.sessionLabel.trim()
-                ? data.sessionLabel.trim()
-                : null,
-            sessionOrder: typeof data.sessionOrder === 'number' ? data.sessionOrder : null,
-          };
-        });
-        setEvents(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'events')
-    );
+    const bootstrap = async () => {
+      // 1. Học kỳ (getDocs 1 lần hoặc cache sessionStorage)
+      let semList: SemesterDoc[] = readCachedSemesters() || [];
+      if (semList.length === 0) {
+        try {
+          const semSnap = await getDocs(query(collection(db, 'semesters'), limit(50)));
+          if (cancelled) return;
+          semList = semSnap.docs.map((d) => mapSemesterDoc(d.id, d.data()));
+          writeCachedSemesters(semList);
+        } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            console.warn('Firestore quota exceeded while loading semesters');
+            return;
+          }
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'semesters');
+          } catch {
+            // Đã ghi log lỗi; không tạo unhandled rejection
+          }
+          return;
+        }
+      }
 
-    const partQuery =
-      currentUser.role === 'admin'
-        ? query(collection(db, 'participations'), limit(2000))
-        : query(
-            collection(db, 'participations'),
-            where('studentCode', '==', currentUser.studentCode),
-            limit(200)
-          );
+      if (cancelled) return;
+      setSemesters(semList);
+      const defaultSemId =
+        semList.find((s) => s.isCurrent)?.id || semList[0]?.id || '';
+      setSelectedSemesterId((prev) =>
+        prev && semList.some((s) => s.id === prev) ? prev : defaultSemId
+      );
 
-    const unsubParticipations = onSnapshot(
-      partQuery,
-      (snap) => {
-        const list: ParticipationDoc[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            eventId: String(data.eventId || ''),
-            semesterId: String(data.semesterId || ''),
-            studentCode: String(data.studentCode || ''),
-            fullName: String(data.fullName || ''),
-            className: String(data.className || ''),
-            note: String(data.note || ''),
-            source: data.source || 'excel_import',
-            status: data.status || 'approved',
-            registeredAt: data.registeredAt || null,
-            checkInPhotoPath: data.checkInPhotoPath || null,
-            checkInPhotoUrl: data.checkInPhotoUrl || null,
-            checkInPhotoPublicId: data.checkInPhotoPublicId || data.checkInPhotoPath || null,
-            checkInAt: data.checkInAt || null,
-            checkInStatus: (data.checkInStatus as MilestoneReviewStatus) || null,
-            checkOutPhotoPath: data.checkOutPhotoPath || null,
-            checkOutPhotoUrl: data.checkOutPhotoUrl || null,
-            checkOutPhotoPublicId: data.checkOutPhotoPublicId || data.checkOutPhotoPath || null,
-            checkOutAt: data.checkOutAt || null,
-            checkOutStatus: (data.checkOutStatus as MilestoneReviewStatus) || null,
-            attendanceLevel: (data.attendanceLevel as AttendanceLevel) || null,
-            customMaxPoints:
-              typeof data.customMaxPoints === 'number'
-                ? cleanDecimalPoints(data.customMaxPoints)
-                : null,
-            earnedPoints:
-              typeof data.earnedPoints === 'number'
-                ? cleanDecimalPoints(data.earnedPoints)
-                : null,
-            reviewedBy: data.reviewedBy || null,
-            reviewedAt: data.reviewedAt || null,
-          };
-        });
-        setParticipations(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'participations')
-    );
+      // 2. Nếu là Sinh viên -> chỉ tải 1 lần participations & appeals của chính sinh viên đó bằng getDocs
+      if (currentUser.role !== 'admin') {
+        setUsers([currentUser]);
+        const code = normalizeStudentCode(currentUser.studentCode);
+        try {
+          const [partSnap, appealSnap] = await Promise.all([
+            getDocs(
+              query(collection(db, 'participations'), where('studentCode', '==', code), limit(200))
+            ),
+            getDocs(
+              query(collection(db, 'appeals'), where('studentCode', '==', code), limit(200))
+            ),
+          ]);
+          if (cancelled) return;
+          setParticipations(partSnap.docs.map((d) => mapParticipationDoc(d.id, d.data())));
+          setAppeals(appealSnap.docs.map((d) => mapAppealDoc(d.id, d.data())));
+        } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            console.warn('Firestore quota exceeded while loading student initial data');
+            return;
+          }
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'student_initial_data');
+          } catch {
+            // Đã ghi log lỗi; không tạo unhandled rejection
+          }
+        }
+      }
+    };
 
+    void bootstrap();
+
+    // REALTIME LISTENER #2 (ADMIN ONLY): Chỉ lắng nghe các đơn phúc khảo mới đang chờ xử lý (status == 'pending')
+    let unsubPendingAppeals: (() => void) | null = null;
     if (currentUser.role === 'admin') {
-      void fetchAllUsersForAdmin();
-    } else {
-      usersFetchRunIdRef.current++;
-      setUsersLoading(false);
-      setUsers([currentUser]);
+      const pendingAppealsQuery = query(
+        collection(db, 'appeals'),
+        where('status', '==', 'pending'),
+        limit(200)
+      );
+      unsubPendingAppeals = onSnapshot(
+        pendingAppealsQuery,
+        (snap) => {
+          const list = snap.docs.map((d) => mapAppealDoc(d.id, d.data()));
+          setAppeals((prev) => mergeAppealsByStatus(prev, 'pending', list, 'replace'));
+        },
+        (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            console.warn('Firestore quota exceeded on pending appeals listener');
+            return;
+          }
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'appeals/pending');
+          } catch {
+            // Đã ghi log lỗi; tránh uncaught error trong callback onSnapshot
+          }
+        }
+      );
     }
 
-    const appealsQuery =
-      currentUser.role === 'admin'
-        ? query(collection(db, 'appeals'), limit(500))
-        : query(
-            collection(db, 'appeals'),
-            where('studentCode', '==', currentUser.studentCode),
-            limit(200)
-          );
-
-    const unsubAppeals = onSnapshot(
-      appealsQuery,
-      (snap) => {
-        const list: AppealDoc[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            eventId: String(data.eventId || ''),
-            semesterId: String(data.semesterId || ''),
-            eventTitle: String(data.eventTitle || ''),
-            studentCode: String(data.studentCode || ''),
-            fullName: String(data.fullName || ''),
-            className: String(data.className || ''),
-            attemptNumber: data.attemptNumber === 2 ? 2 : 1,
-            category: (data.category as AppealCategory) || 'other',
-            reason: String(data.reason || ''),
-            evidencePhotoUrls: Array.isArray(data.evidencePhotoUrls)
-              ? data.evidencePhotoUrls.filter((u): u is string => typeof u === 'string').slice(0, 2)
-              : [],
-            evidencePhotoPublicIds: Array.isArray(data.evidencePhotoPublicIds)
-              ? data.evidencePhotoPublicIds
-                  .filter((u): u is string => typeof u === 'string')
-                  .slice(0, 2)
-              : [],
-            evidencePhotoPaths: Array.isArray(data.evidencePhotoPaths)
-              ? data.evidencePhotoPaths
-                  .filter((u): u is string => typeof u === 'string')
-                  .slice(0, 2)
-              : [],
-            status: (data.status as AppealStatus) || 'pending',
-            adminResponse: typeof data.adminResponse === 'string' ? data.adminResponse : null,
-            resolvedAttendanceLevel: (data.resolvedAttendanceLevel as AttendanceLevel) || null,
-            resolvedEarnedPoints:
-              typeof data.resolvedEarnedPoints === 'number'
-                ? cleanDecimalPoints(data.resolvedEarnedPoints)
-                : null,
-            reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,
-            reviewedAt: data.reviewedAt || null,
-            createdAt: data.createdAt || null,
-          };
-        });
-        setAppeals(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'appeals')
-    );
-
     return () => {
-      unsubSemesters();
-      unsubEvents();
-      unsubParticipations();
-      unsubAppeals();
-      usersFetchRunIdRef.current++;
+      cancelled = true;
+      if (unsubPendingAppeals) {
+        unsubPendingAppeals();
+      }
     };
-  }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role, fetchAllUsersForAdmin]);
+  }, [
+    isDemoMode,
+    authReady,
+    currentUser?.studentCode,
+    currentUser?.role,
+    resetRamCaches,
+    mapSemesterDoc,
+    mapParticipationDoc,
+    mapAppealDoc,
+  ]);
+
+  // Tự động tải danh sách sự kiện của đúng học kỳ đang chọn (chỉ 1 lần cho mỗi học kỳ trong RAM)
+  useEffect(() => {
+    if (isDemoMode || !authReady || !currentUser || !selectedSemesterId) return;
+    void ensureSemesterEventsLoaded(selectedSemesterId).catch(() => {});
+  }, [isDemoMode, authReady, currentUser, selectedSemesterId, ensureSemesterEventsLoaded]);
 
   // Đăng nhập bằng Email & Mật khẩu
   const loginWithEmailPassword = async (email: string, password: string) => {
@@ -1574,6 +2436,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetCode =
         currentUser?.studentCode || validateAndExtractActvnEmail(fbUser.email).studentCode || '';
       if (targetCode) {
+        clearCachedStudentProfile(targetCode);
         saveDefaultPasswordFlag(targetCode, false);
         const existingNotifs = loadStudentWebNotifications(targetCode);
         removeDefaultPasswordReminderNotification(targetCode, existingNotifs);
@@ -1584,6 +2447,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async () => {
+    clearCachedStudentProfile();
+    clearCachedSemesters();
+    clearCachedFinalizedEvents();
+    resetRamCaches();
     if (isDemoMode) {
       setIsDemoMode(false);
       setCurrentUser(null);
@@ -1595,6 +2462,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
     setUnverifiedGateUser(null);
     setOnboardingPending(null);
+    setSemesters([]);
+    setEvents([]);
+    setParticipations([]);
+    setAppeals([]);
+    setUsers([]);
+    setEventParticipationCounts({});
+    setAdminUsersStats({ totalUsers: null, adminCount: null });
+    setAppealStatusCounts({ approved: null, rejected: null });
   };
 
   const completeFirstTimeProfile = async (fullName: string, className: string) => {
@@ -1645,6 +2520,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         promotedBy: null,
         updatedAt: Timestamp.now(),
       };
+      writeCachedStudentProfile(createdUser);
       setCurrentUser(createdUser);
       setOnboardingPending(null);
       setViewMode('student');
@@ -1693,6 +2569,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: serverTimestamp(),
       });
       await batch.commit();
+      setSemesters((prev) => {
+        const updated = isCurrent ? prev.map((s) => ({ ...s, isCurrent: false })) : prev;
+        const nextList: SemesterDoc[] = [
+          {
+            id: newId,
+            name: cleanName,
+            isCurrent,
+            createdAt: new Date(),
+          },
+          ...updated,
+        ];
+        writeCachedSemesters(nextList);
+        return nextList;
+      });
       if (isCurrent || !selectedSemesterId) {
         setSelectedSemesterId(newId);
       }
@@ -1723,6 +2613,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
       await batch.commit();
+      setSemesters((prev) => {
+        const nextList = prev.map((s) => ({
+          ...s,
+          isCurrent: s.id === semesterId,
+        }));
+        writeCachedSemesters(nextList);
+        return nextList;
+      });
       setSelectedSemesterId(semesterId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `semesters/${semesterId}`);
@@ -1836,6 +2734,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sessionLabel: null,
         sessionOrder: null,
       });
+      const createdEvt: EventDoc = {
+        id: newId,
+        title: cleanTitle,
+        semesterId: payload.semesterId,
+        eventDate: payload.eventDate,
+        points: pts,
+        description: cleanDesc,
+        status: payload.status,
+        isRegistrationOpen: isRegOpen,
+        registrationStartAt: regStart,
+        registrationEndAt: regEnd,
+        isCheckInOpen: Boolean(ciStart && (ciEnd || ciDur)),
+        isCheckOutOpen: Boolean(coStart && (coEnd || coDur)),
+        checkInStartAt: ciStart,
+        checkInEndAt: ciEnd,
+        checkInDurationMinutes: ciDur,
+        checkOutStartAt: coStart,
+        checkOutEndAt: coEnd,
+        checkOutDurationMinutes: coDur,
+        finalizedAt: null,
+        imagesExpireAt: null,
+        imagesPurgedAt: null,
+        createdAt: new Date(),
+        groupId: null,
+        groupTitle: null,
+        sessionLabel: null,
+        sessionOrder: null,
+      };
+      setEvents((prev) => [createdEvt, ...prev]);
+      eventCountFetchedRef.current.add(newId);
+      setEventParticipationCounts((prev) => ({ ...prev, [newId]: 0 }));
+      clearCachedFinalizedEvents(payload.semesterId);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `events/${newId}`);
     }
@@ -1952,6 +2882,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
       await batch.commit();
+      const createdAt = new Date();
+      const createdDocs: EventDoc[] = preparedSessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        semesterId: payload.semesterId,
+        eventDate: s.eventDate,
+        points: pts,
+        description: cleanDesc,
+        status: 'upcoming',
+        isRegistrationOpen: payload.isRegistrationOpen,
+        registrationStartAt: regStart,
+        registrationEndAt: regEnd,
+        isCheckInOpen: false,
+        isCheckOutOpen: false,
+        checkInStartAt: null,
+        checkInEndAt: null,
+        checkInDurationMinutes: null,
+        checkOutStartAt: null,
+        checkOutEndAt: null,
+        checkOutDurationMinutes: null,
+        finalizedAt: null,
+        imagesExpireAt: null,
+        imagesPurgedAt: null,
+        createdAt,
+        groupId,
+        groupTitle: cleanGroupTitle,
+        sessionLabel: s.sessionLabel,
+        sessionOrder: s.sessionOrder,
+      }));
+      setEvents((prev) => [...createdDocs, ...prev]);
+      setEventParticipationCounts((prev) => {
+        const next = { ...prev };
+        preparedSessions.forEach((s) => {
+          eventCountFetchedRef.current.add(s.id);
+          next[s.id] = 0;
+        });
+        return next;
+      });
+      clearCachedFinalizedEvents(payload.semesterId);
       return { groupId, eventIds: preparedSessions.map((s) => s.id) };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `events/group:${groupId}`);
@@ -2033,6 +3002,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : null;
       }
       await updateDoc(doc(db, 'events', eventId), updatePayload);
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                title: cleanTitle,
+                semesterId: payload.semesterId,
+                eventDate: payload.eventDate,
+                points: pts,
+                description: cleanDesc,
+                status: payload.status,
+                ...(payload.isRegistrationOpen !== undefined
+                  ? { isRegistrationOpen: payload.isRegistrationOpen }
+                  : {}),
+                ...(payload.registrationStartAt !== undefined
+                  ? { registrationStartAt: payload.registrationStartAt }
+                  : {}),
+                ...(payload.registrationEndAt !== undefined
+                  ? { registrationEndAt: payload.registrationEndAt }
+                  : {}),
+              }
+            : e
+        )
+      );
+      clearCachedFinalizedEvents(payload.semesterId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2100,6 +3094,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
       await batch.commit();
+      setEvents((prev) =>
+        prev.map((e) => {
+          if (e.groupId !== groupId) return e;
+          const label = getSessionDisplayLabel(e);
+          return {
+            ...e,
+            groupTitle: cleanGroupTitle,
+            title: composeSessionEventTitle(cleanGroupTitle, label),
+            semesterId: payload.semesterId,
+            points: pts,
+            description: cleanDesc,
+            isRegistrationOpen: payload.isRegistrationOpen,
+            registrationStartAt: payload.registrationStartAt,
+            registrationEndAt: payload.registrationEndAt,
+          };
+        })
+      );
+      clearCachedFinalizedEvents(payload.semesterId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/group:${groupId}`);
     }
@@ -2152,6 +3164,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         eventDate: Timestamp.fromDate(payload.eventDate),
         status: payload.status,
       });
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                sessionLabel: cleanLabel,
+                title: recomputedTitle,
+                eventDate: payload.eventDate,
+                status: payload.status,
+              }
+            : e
+        )
+      );
+      clearCachedFinalizedEvents(target.semesterId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2210,6 +3236,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
       await batch.commit();
+      setEvents((prev) =>
+        prev.map((e) =>
+          targetIdSet.has(e.id)
+            ? {
+                ...e,
+                isRegistrationOpen: settings.isRegistrationOpen,
+                registrationStartAt: settings.registrationStartAt,
+                registrationEndAt: settings.registrationEndAt,
+              }
+            : e
+        )
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2254,7 +3292,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         serverNow,
       });
 
-      if (isDemoMode) {
+      const applyLocalTurnOff = () => {
         setEvents((prev) =>
           prev.map((e) => {
             if (e.id !== eventId) return e;
@@ -2276,6 +3314,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
           })
         );
+      };
+
+      if (isDemoMode) {
+        applyLocalTurnOff();
         return;
       }
 
@@ -2301,6 +3343,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             checkOutDurationMinutes: null,
           });
         }
+        applyLocalTurnOff();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
       }
@@ -2330,7 +3373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // để cổng tự động mở khi serverNow chạm startAt và tự động đóng khi vượt quá endAt.
     const nextManualOpenFlag = settings.startAt ? false : Boolean(settings.isOpen);
 
-    if (isDemoMode) {
+    const applyLocalSchedule = () => {
       setEvents((prev) =>
         prev.map((e) => {
           if (e.id !== eventId) return e;
@@ -2352,6 +3395,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         })
       );
+    };
+
+    if (isDemoMode) {
+      applyLocalSchedule();
       return;
     }
 
@@ -2371,6 +3418,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           checkOutDurationMinutes: durationMins,
         });
       }
+      applyLocalSchedule();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2399,7 +3447,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : null;
     const coEnd = coStart && coDur ? new Date(coStart.getTime() + coDur * 60000) : null;
 
-    if (isDemoMode) {
+    const applyLocal = () => {
       setEvents((prev) =>
         prev.map((e) =>
           e.id === eventId
@@ -2417,6 +3465,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : e
         )
       );
+    };
+
+    if (isDemoMode) {
+      applyLocal();
       return;
     }
 
@@ -2431,6 +3483,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         checkOutEndAt: coEnd ? Timestamp.fromDate(coEnd) : null,
         checkOutDurationMinutes: coDur,
       });
+      applyLocal();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2465,29 +3518,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteEvent = async (eventId: string) => {
-    if (isDemoMode) {
+    const removeLocal = () => {
       setEvents((prev) => prev.filter((e) => e.id !== eventId));
       setParticipations((prev) => prev.filter((p) => p.eventId !== eventId));
       setAppeals((prev) => prev.filter((a) => a.eventId !== eventId));
+      eventCountFetchedRef.current.delete(eventId);
+      setEventParticipationCounts((prev) => {
+        const next = { ...prev };
+        delete next[eventId];
+        return next;
+      });
+    };
+
+    if (isDemoMode) {
+      removeLocal();
       return;
     }
 
     await callAdminDeleteEventsApi([eventId]);
+    removeLocal();
+    clearCachedFinalizedEvents();
   };
 
   const deleteEventGroup = async (groupId: string) => {
     const sessionIds = events.filter((e) => e.groupId === groupId).map((e) => e.id);
     if (sessionIds.length === 0) return;
 
-    if (isDemoMode) {
+    const removeLocal = () => {
       const idSet = new Set(sessionIds);
       setEvents((prev) => prev.filter((e) => !idSet.has(e.id)));
       setParticipations((prev) => prev.filter((p) => !idSet.has(p.eventId)));
       setAppeals((prev) => prev.filter((a) => !idSet.has(a.eventId)));
+      setEventParticipationCounts((prev) => {
+        const next = { ...prev };
+        sessionIds.forEach((id) => {
+          eventCountFetchedRef.current.delete(id);
+          delete next[id];
+        });
+        return next;
+      });
+    };
+
+    if (isDemoMode) {
+      removeLocal();
       return;
     }
 
     await callAdminDeleteEventsApi(sessionIds);
+    removeLocal();
+    clearCachedFinalizedEvents();
   };
 
   /**
@@ -2584,6 +3663,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         finalizedAt: serverTimestamp(),
         imagesExpireAt: Timestamp.fromDate(expireDate),
       });
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                status: 'finalized',
+                isRegistrationOpen: false,
+                isCheckInOpen: false,
+                isCheckOutOpen: false,
+                finalizedAt: now,
+                imagesExpireAt: expireDate,
+              }
+            : e
+        )
+      );
+      clearCachedFinalizedEvents();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `events/${eventId}`);
     }
@@ -2691,6 +3786,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const CHUNK_SIZE = 200;
     try {
+      // 1. Chỉ truy vấn participations của đúng eventId đang import để đối chiếu trong RAM
+      const existingEventPartsSnap = await getDocs(
+        query(collection(db, 'participations'), where('eventId', '==', eventId), limit(2000))
+      );
+      const existingEventPartsMap = new Map<string, ParticipationDoc>();
+      existingEventPartsSnap.docs.forEach((d) => {
+        existingEventPartsMap.set(d.id, mapParticipationDoc(d.id, d.data()));
+      });
+
+      // 2. Chỉ tra cứu các hồ sơ users của đúng danh sách MSSV có trong file Excel (theo từng lô 30 với documentId() in)
+      const importCodes = Array.from(
+        new Set(validAttendedRows.map((r) => normalizeStudentCode(r.studentCode)).filter(Boolean))
+      );
+      const existingUserCodeSet = new Set<string>(existingUsersByCode.keys());
+      const missingFromRamCodes = importCodes.filter((c) => !existingUserCodeSet.has(c));
+      for (const codeChunk of chunkList(missingFromRamCodes, 30)) {
+        if (codeChunk.length === 0) continue;
+        const usersSnap = await getDocs(
+          query(collection(db, 'users'), where(documentId(), 'in', codeChunk))
+        );
+        usersSnap.docs.forEach((d) => {
+          existingUserCodeSet.add(d.id);
+          existingUsersByCode.set(d.id, mapUserDoc(d.id, d.data()));
+        });
+      }
+
+      const now = new Date();
+      const updatedParticipationsForEvent = new Map<string, ParticipationDoc>(
+        existingEventPartsMap
+      );
+
       for (let i = 0; i < validAttendedRows.length; i += CHUNK_SIZE) {
         const chunk = validAttendedRows.slice(i, i + CHUNK_SIZE);
         const batch = writeBatch(db);
@@ -2698,7 +3824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         for (const row of chunk) {
           const code = normalizeStudentCode(row.studentCode);
           const partId = `${eventId}_${code}`;
-          const existingPart = participations.find((p) => p.id === partId);
+          const existingPart = existingEventPartsMap.get(partId);
           const studentMaxPts = getEffectiveEventPointsForParticipation(existingPart, fullPts);
           const rowAttendanceLevel: AttendanceLevel =
             row.attendanceLevel || (row.isAttended ? 'full' : 'none');
@@ -2745,11 +3871,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             reviewedAt: serverTimestamp(),
           });
 
-          const userRef = doc(db, 'users', code);
-          const existingUser = existingUsersByCode.get(code);
+          updatedParticipationsForEvent.set(partId, {
+            id: partId,
+            eventId,
+            semesterId: targetEvent.semesterId,
+            studentCode: code,
+            fullName: row.fullName.slice(0, 120),
+            className: row.className.slice(0, 50),
+            note: (row.note || '').slice(0, 500),
+            source: 'excel_import',
+            status: resolved.status,
+            registeredAt: existingPart?.registeredAt || now,
+            checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+            checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+            checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
+            checkInAt:
+              resolved.checkInStatus === 'approved'
+                ? existingPart?.checkInAt || now
+                : existingPart?.checkInAt || null,
+            checkInStatus: resolved.checkInStatus,
+            checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+            checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+            checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
+            checkOutAt:
+              resolved.checkOutStatus === 'approved'
+                ? existingPart?.checkOutAt || now
+                : existingPart?.checkOutAt || null,
+            checkOutStatus: resolved.checkOutStatus,
+            attendanceLevel: resolved.attendanceLevel,
+            customMaxPoints:
+              typeof existingPart?.customMaxPoints === 'number'
+                ? cleanDecimalPoints(existingPart.customMaxPoints)
+                : null,
+            earnedPoints: resolved.earnedPoints,
+            reviewedBy: adminCode,
+            reviewedAt: now,
+          });
 
-          if (!existingUser) {
+          const userRef = doc(db, 'users', code);
+          const alreadyExists = existingUserCodeSet.has(code);
+
+          if (!alreadyExists) {
             newUsersCount++;
+            existingUserCodeSet.add(code);
             batch.set(userRef, {
               uid: null,
               email: `${code.toLowerCase()}@actvn.edu.vn`,
@@ -2771,14 +3935,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await batch.commit();
       }
 
-      // Đồng bộ lại danh sách hồ sơ trên giao diện Admin sau khi import Excel sự kiện
+      // Cập nhật thẳng vào state RAM hiện tại (KHÔNG tải lại toàn bộ trang Admin)
+      const nextEventParts = Array.from(updatedParticipationsForEvent.values());
+      setParticipations((prev) => mergeParticipationsForEvent(prev, eventId, nextEventParts));
+      eventCountFetchedRef.current.add(eventId);
+      setEventParticipationCounts((prev) => ({ ...prev, [eventId]: nextEventParts.length }));
+      if (newUsersCount > 0) {
+        adminUsersCountsLoadedRef.current = false;
+        setAdminUsersStats((prev) =>
+          prev.totalUsers !== null
+            ? { ...prev, totalUsers: prev.totalUsers + newUsersCount }
+            : prev
+        );
+      }
+
       setUsers((prev) => {
         const merged = new Map<string, UserDoc>();
         prev.forEach((u) => merged.set(u.studentCode, u));
-        const now = new Date();
         for (const row of validAttendedRows) {
           const code = normalizeStudentCode(row.studentCode);
-          const existing = merged.get(code);
+          const existing = merged.get(code) || existingUsersByCode.get(code);
           if (!existing) {
             merged.set(code, {
               studentCode: code,
@@ -2990,7 +4166,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reviewedAt: serverTimestamp(),
       });
 
-      const existingUser = users.find((u) => u.studentCode === code);
+      let existingUser = usersRef.current.find((u) => u.studentCode === code) || null;
+      if (!existingUser) {
+        const existingUserSnap = await getDoc(doc(db, 'users', code));
+        if (existingUserSnap.exists()) {
+          existingUser = mapUserDoc(existingUserSnap.id, existingUserSnap.data());
+        }
+      }
       if (!existingUser) {
         batch.set(doc(db, 'users', code), {
           uid: null,
@@ -3005,7 +4187,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       await batch.commit();
 
+      const now = new Date();
+      const updatedPart: ParticipationDoc = {
+        id: partId,
+        eventId: params.eventId,
+        semesterId: targetEvent.semesterId,
+        studentCode: code,
+        fullName: cleanName,
+        className: cleanClass,
+        note: cleanNote,
+        source: nextSource,
+        status: nextStatus,
+        registeredAt: existingPart?.registeredAt || now,
+        checkInPhotoPath: existingPart?.checkInPhotoPath || null,
+        checkInPhotoUrl: existingPart?.checkInPhotoUrl || null,
+        checkInPhotoPublicId: existingPart?.checkInPhotoPublicId || null,
+        checkInAt:
+          level === 'none' ? existingPart?.checkInAt || null : existingPart?.checkInAt || now,
+        checkInStatus: nextCheckInStatus,
+        checkOutPhotoPath: existingPart?.checkOutPhotoPath || null,
+        checkOutPhotoUrl: existingPart?.checkOutPhotoUrl || null,
+        checkOutPhotoPublicId: existingPart?.checkOutPhotoPublicId || null,
+        checkOutAt:
+          level === 'full' ? existingPart?.checkOutAt || now : existingPart?.checkOutAt || null,
+        checkOutStatus: nextCheckOutStatus,
+        attendanceLevel: level,
+        customMaxPoints: normalizedCustomMax,
+        earnedPoints: earnedPts,
+        reviewedBy: adminCode,
+        reviewedAt: now,
+      };
+      setParticipations((prev) => upsertParticipationInList(prev, updatedPart));
+
       if (!existingUser) {
+        adminUsersCountsLoadedRef.current = false;
+        setAdminUsersStats((prev) =>
+          prev.totalUsers !== null ? { ...prev, totalUsers: prev.totalUsers + 1 } : prev
+        );
         setUsers((prev) => {
           if (prev.some((u) => u.studentCode === code)) return prev;
           return [
@@ -3018,7 +4236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               className: cleanClass,
               role: 'student',
               promotedBy: null,
-              updatedAt: new Date(),
+              updatedAt: now,
             },
           ];
         });
@@ -3039,6 +4257,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await deleteDoc(doc(db, 'participations', partId));
+      setParticipations((prev) => prev.filter((p) => p.id !== partId));
+      setEventParticipationCounts((prev) =>
+        typeof prev[eventId] === 'number'
+          ? { ...prev, [eventId]: Math.max(0, prev[eventId] - 1) }
+          : prev
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `participations/${partId}`);
     }
@@ -3134,6 +4358,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reviewedBy: null,
         reviewedAt: null,
       });
+      const now = new Date();
+      setParticipations((prev) =>
+        upsertParticipationInList(prev, {
+          id: partId,
+          eventId: targetEvent.id,
+          semesterId: targetEvent.semesterId,
+          studentCode: code,
+          fullName: cleanName,
+          className: cleanClass,
+          note: noteText,
+          source: 'web_checkin',
+          status: 'registered',
+          registeredAt: now,
+          checkInPhotoPath: null,
+          checkInPhotoUrl: null,
+          checkInPhotoPublicId: null,
+          checkInAt: null,
+          checkInStatus: 'none',
+          checkOutPhotoPath: null,
+          checkOutPhotoUrl: null,
+          checkOutPhotoPublicId: null,
+          checkOutAt: null,
+          checkOutStatus: 'none',
+          attendanceLevel: 'none',
+          earnedPoints: 0,
+          reviewedBy: null,
+          reviewedAt: null,
+        })
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `participations/${partId}`);
     }
@@ -3177,9 +4430,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanClass = currentUser.className.trim().toUpperCase().slice(0, 50) || 'ACTVN';
     const noteText = 'Đăng ký trực tuyến trên hệ thống';
 
-    if (isDemoMode) {
-      const now = new Date();
-      const newRecords: ParticipationDoc[] = targetEvents.map((evt) => ({
+    const buildLocalRecords = (now: Date): ParticipationDoc[] =>
+      targetEvents.map((evt) => ({
         id: `${evt.id}_${code}`,
         eventId: evt.id,
         semesterId: evt.semesterId,
@@ -3205,6 +4457,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reviewedBy: null,
         reviewedAt: null,
       }));
+
+    if (isDemoMode) {
+      const newRecords = buildLocalRecords(new Date());
       const newIdSet = new Set(newRecords.map((r) => r.id));
       setParticipations((prev) => [...newRecords, ...prev.filter((p) => !newIdSet.has(p.id))]);
       return { registeredCount: newRecords.length };
@@ -3241,6 +4496,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
       await batch.commit();
+      const newRecords = buildLocalRecords(new Date());
+      const newIdSet = new Set(newRecords.map((r) => r.id));
+      setParticipations((prev) => [...newRecords, ...prev.filter((p) => !newIdSet.has(p.id))]);
       return { registeredCount: targetEvents.length };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'participations');
@@ -3522,6 +4780,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
+      const now = new Date();
       if (params.milestone === 'checkin') {
         await updateDoc(doc(db, 'participations', partId), {
           status: 'pending_review',
@@ -3532,6 +4791,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           checkInAt: serverTimestamp(),
           checkInStatus: 'pending_review',
         });
+        setParticipations((prev) =>
+          prev.map((p) =>
+            p.id === partId
+              ? {
+                  ...p,
+                  status: 'pending_review',
+                  note: 'Đã nộp ảnh Check-in trực tuyến',
+                  checkInPhotoPath: publicId.slice(0, 300),
+                  checkInPhotoPublicId: publicId.slice(0, 500),
+                  checkInPhotoUrl: secureUrl.slice(0, 2000),
+                  checkInAt: now,
+                  checkInStatus: 'pending_review',
+                }
+              : p
+          )
+        );
       } else {
         await updateDoc(doc(db, 'participations', partId), {
           status: 'pending_review',
@@ -3542,6 +4817,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           checkOutAt: serverTimestamp(),
           checkOutStatus: 'pending_review',
         });
+        setParticipations((prev) =>
+          prev.map((p) =>
+            p.id === partId
+              ? {
+                  ...p,
+                  status: 'pending_review',
+                  note: 'Đã nộp ảnh Check-out trực tuyến',
+                  checkOutPhotoPath: publicId.slice(0, 300),
+                  checkOutPhotoPublicId: publicId.slice(0, 500),
+                  checkOutPhotoUrl: secureUrl.slice(0, 2000),
+                  checkOutAt: now,
+                  checkOutStatus: 'pending_review',
+                }
+              : p
+          )
+        );
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `participations/${partId}`);
@@ -3870,6 +5161,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : u
         )
       );
+      adminUsersCountsLoadedRef.current = false;
+      setAdminUsersStats((prev) => {
+        if (prev.adminCount === null) return prev;
+        return {
+          ...prev,
+          adminCount: Math.max(0, prev.adminCount + (nextRole === 'admin' ? 1 : -1)),
+        };
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${code}`);
     }
@@ -3981,7 +5280,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (created > 0 || updated > 0) {
-      await fetchAllUsersForAdmin();
+      adminUsersCountsLoadedRef.current = false;
+      await fetchAdminUsersCounts(true);
     }
 
     return { created, updated, skipped, failed, errors };
@@ -4132,11 +5432,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       handleFirestoreError(error, OperationType.CREATE, `appeals/${appealId}`);
     }
 
-    return {
+    const createdLocal: AppealDoc = {
       id: appealId,
       ...payload,
       createdAt: now,
     };
+    setAppeals((prev) => [createdLocal, ...prev.filter((a) => a.id !== appealId)]);
+    return createdLocal;
   };
 
   /**
@@ -4226,6 +5528,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reviewedAt: serverTimestamp(),
       });
       await batch.commit();
+      const now = getServerNow();
+      setAppeals((prev) =>
+        prev.map((a) =>
+          a.id === targetAppeal.id
+            ? {
+                ...a,
+                status: 'approved',
+                adminResponse: cleanResponse || null,
+                resolvedAttendanceLevel: partPatch.attendanceLevel,
+                resolvedEarnedPoints: partPatch.earnedPoints,
+                reviewedBy: adminCode,
+                reviewedAt: now,
+              }
+            : a
+        )
+      );
+      setParticipations((prev) =>
+        prev.map((p) =>
+          p.id === partId
+            ? {
+                ...p,
+                status: partPatch.status,
+                attendanceLevel: partPatch.attendanceLevel,
+                earnedPoints: partPatch.earnedPoints,
+                checkInStatus: partPatch.checkInStatus,
+                checkOutStatus: partPatch.checkOutStatus,
+                note: partPatch.note,
+                reviewedBy: partPatch.reviewedBy,
+                reviewedAt: now,
+              }
+            : p
+        )
+      );
+      setAppealStatusCounts((prev) =>
+        prev.approved !== null ? { ...prev, approved: prev.approved + 1 } : prev
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `appeals/${targetAppeal.id}`);
     }
@@ -4298,6 +5636,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reviewedBy: adminCode,
         reviewedAt: serverTimestamp(),
       });
+      const now = getServerNow();
+      setAppeals((prev) =>
+        prev.map((a) =>
+          a.id === targetAppeal.id
+            ? {
+                ...a,
+                status: 'rejected',
+                adminResponse: cleanResponse,
+                resolvedAttendanceLevel: null,
+                resolvedEarnedPoints: null,
+                evidencePhotoUrls: [],
+                evidencePhotoPublicIds: [],
+                evidencePhotoPaths: [],
+                reviewedBy: adminCode,
+                reviewedAt: now,
+              }
+            : a
+        )
+      );
+      setAppealStatusCounts((prev) =>
+        prev.rejected !== null ? { ...prev, rejected: prev.rejected + 1 } : prev
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `appeals/${targetAppeal.id}`);
     }
@@ -4319,9 +5679,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedSemesterId,
         setSelectedSemesterId,
         events,
+        eventsLoading,
         users,
         usersLoading,
-        refreshUsers: fetchAllUsersForAdmin,
+        adminUsersStats,
+        eventParticipationCounts,
+        appealStatusCounts,
+        processedAppealsLoading,
+        processedAppealsHasMore,
+        refreshSemesters,
+        ensureSemesterEventsLoaded,
+        refreshEventById,
+        ensureEventParticipationCounts,
+        subscribeToEventParticipations,
+        fetchSingleParticipation,
+        fetchStudentParticipationsForAdmin,
+        ensureAppealHistoryCounts,
+        loadProcessedAppeals,
+        fetchAdminUsersCounts,
+        fetchAdminUsersPage,
+        lookupUserByStudentCode,
+        refreshStudentPortalData,
+        refreshUsers,
         participations,
         appeals,
         loginWithEmailPassword,
