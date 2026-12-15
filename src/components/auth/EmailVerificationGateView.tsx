@@ -78,7 +78,7 @@ export const EmailVerificationGateView: React.FC = () => {
       <div className="max-w-md w-full mx-auto bg-[#FFFFFF] border border-[#EFE6E0] rounded-2xl p-6 sm:p-8 shadow-xs">
         <img
           src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-          alt="Logo Học viện Kỹ thuật Mật mã"
+          alt="Logo Học viện Kỹ thuật mật mã"
           className="w-14 h-14 object-contain mb-4"
         />
 

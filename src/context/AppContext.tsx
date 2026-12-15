@@ -417,7 +417,7 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     eventDate: new Date('2026-10-18T08:00:00Z'),
     points: 15,
     description:
-      'Hội thảo chuyên đề về bảo mật hệ thống mạng, phân tích mã độc và diễn tập thực chiến CTF dành cho sinh viên các khóa An toàn thông tin & Công nghệ thông tin tại Hội trường lớn Học viện Kỹ thuật Mật mã.',
+      'Hội thảo chuyên đề về bảo mật hệ thống mạng, phân tích mã độc và diễn tập thực chiến CTF dành cho sinh viên các khóa An toàn thông tin & Công nghệ thông tin tại Hội trường lớn Học viện Kỹ thuật mật mã.',
     status: 'finalized',
     isRegistrationOpen: false,
     registrationStartAt: new Date('2026-10-10T08:00:00Z'),
@@ -436,7 +436,7 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     eventDate: new Date('2026-11-12T07:30:00Z'),
     points: 20,
     description:
-      'Chương trình hiến máu nhân đạo thường niên phối hợp cùng Viện Huyết học - Truyền máu Trung ương tổ chức tại Sân nhà A - Học viện Kỹ thuật Mật mã.',
+      'Chương trình hiến máu nhân đạo thường niên phối hợp cùng Viện Huyết học - Truyền máu Trung ương tổ chức tại Sân nhà A - Học viện Kỹ thuật mật mã.',
     status: 'finalized',
     isRegistrationOpen: false,
     registrationStartAt: new Date('2026-11-01T08:00:00Z'),
@@ -499,7 +499,7 @@ const INITIAL_DEMO_EVENTS: EventDoc[] = [
     eventDate: new Date('2026-04-15T08:30:00Z'),
     points: 15,
     description:
-      'Lễ tuyên dương và trao thưởng các đội tuyển Olympic sinh viên Học viện Kỹ thuật Mật mã đạt giải cấp Quốc gia.',
+      'Lễ tuyên dương và trao thưởng các đội tuyển Olympic sinh viên Học viện Kỹ thuật mật mã đạt giải cấp Quốc gia.',
     status: 'finalized',
     isRegistrationOpen: false,
     isCheckInOpen: false,

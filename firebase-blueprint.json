@@ -2,7 +2,7 @@
   "entities": {
     "Semester": {
       "title": "Semester",
-      "description": "Học kỳ đào tạo trong năm học tại Học viện Kỹ thuật Mật mã",
+      "description": "Học kỳ đào tạo trong năm học tại Học viện Kỹ thuật mật mã",
       "type": "object",
       "properties": {
         "name": {

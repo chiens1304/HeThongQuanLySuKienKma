@@ -597,7 +597,7 @@ export const StudentPortal: React.FC = () => {
           <div className="w-8 h-8 rounded-full bg-white/95 p-1 flex items-center justify-center shrink-0 shadow-xs">
             <img
               src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-              alt="Logo Học viện Kỹ thuật Mật mã"
+              alt="Logo Học viện Kỹ thuật mật mã"
               className="w-full h-full object-contain"
             />
           </div>

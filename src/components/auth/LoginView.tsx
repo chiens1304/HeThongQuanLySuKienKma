@@ -102,12 +102,12 @@ export const LoginView: React.FC = () => {
         <div className="flex items-center gap-3">
           <img
             src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-            alt="Logo Học viện Kỹ thuật Mật mã"
+            alt="Logo Học viện Kỹ thuật mật mã"
             className="w-11 h-11 object-contain shrink-0"
           />
           <div>
             <div className="text-sm font-bold text-[#1C1917] tracking-tight">
-              Học viện Kỹ thuật Mật mã
+              Học viện Kỹ thuật mật mã
             </div>
             <div className="text-xs text-[#78716C]">
               Hệ thống Quản lý Sự kiện & Điểm rèn luyện
@@ -123,7 +123,7 @@ export const LoginView: React.FC = () => {
               <div className="flex justify-center mb-4">
                 <img
                   src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-                  alt="Logo Học viện Kỹ thuật Mật mã"
+                  alt="Logo Học viện Kỹ thuật mật mã"
                   className="w-16 h-16 object-contain"
                 />
               </div>
@@ -294,7 +294,7 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="max-w-6xl w-full mx-auto text-center py-4 text-xs text-[#78716C]">
-        Học viện Kỹ thuật Mật mã (ACTVN)
+        Học viện Kỹ thuật mật mã (ACTVN)
       </footer>
     </div>
   );

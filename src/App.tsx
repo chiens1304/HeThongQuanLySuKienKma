@@ -25,7 +25,7 @@ const AppRouter: React.FC = () => {
         <div className="text-center space-y-2">
           <img
             src="/assets/aistudio/logo_h_c_vi_n_c502f5c5.png"
-            alt="Logo Học viện Kỹ thuật Mật mã"
+            alt="Logo Học viện Kỹ thuật mật mã"
             className="w-14 h-14 object-contain mx-auto"
           />
           <p className="text-xs font-medium text-[#78716C]">

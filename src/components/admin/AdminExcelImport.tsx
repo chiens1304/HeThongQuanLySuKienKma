@@ -19,7 +19,7 @@ interface Props {
 
 const SAMPLE_SHEET_AOA: unknown[][] = [
   ['DANH SÁCH SINH VIÊN THAM GIA TỌA ĐÀM NGHIÊN CỨU KHOA HỌC & MẬT MÃ HẬU LƯỢNG TỬ'],
-  ['Đơn vị tổ chức: Đoàn Thanh niên & Khoa An toàn thông tin - Học viện Kỹ thuật Mật mã'],
+  ['Đơn vị tổ chức: Đoàn Thanh niên & Khoa An toàn thông tin - Học viện Kỹ thuật mật mã'],
   [],
   ['STT', 'Mã sinh viên', 'Họ và tên', 'Lớp', 'Có mặt', 'Ghi chú'],
   [1, 'ct110159', 'Trần Hoàng Bảo', 'CT7A', 'X', 'Tham gia đầy đủ'],
