@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // 2. Hardened Global Helpers (Đã tối ưu biểu thức)
+    // 2. Hardened Global Helpers
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -35,7 +35,8 @@ service cloud.firestore {
 
     function isAdminRole() {
       let code = ownStudentCode();
-      return exists(/databases/$(database)/documents/users/$(code))
+      return isValidStudentCode(code)
+        && exists(/databases/$(database)/documents/users/$(code))
         && get(/databases/$(database)/documents/users/$(code)).data.role == 'admin';
     }
 
@@ -199,15 +200,12 @@ service cloud.firestore {
         && request.time <= ev.finalizedAt + duration.value(2, 'd');
     }
 
+    // Kiểm tra các điều kiện rẻ (0 read) trước khi gọi exists()/get()
     function isStudentCreateAppeal(appealId, d) {
       let evPath = /databases/$(database)/documents/events/$(d.eventId);
       let partPath = /databases/$(database)/documents/participations/$(d.eventId + '_' + d.studentCode);
       let firstAttemptPath = /databases/$(database)/documents/appeals/$(d.eventId + '_' + d.studentCode + '_1');
       return isOwnCode(d.studentCode)
-        && exists(evPath)
-        && exists(partPath)
-        && isWithinAppealWindow(get(evPath).data)
-        && d.semesterId == get(evPath).data.semesterId
         && d.status == 'pending'
         && d.adminResponse == null
         && d.resolvedAttendanceLevel == null
@@ -217,13 +215,36 @@ service cloud.firestore {
         && d.createdAt == request.time
         && (
           (d.attemptNumber == 1 && appealId == (d.eventId + '_' + d.studentCode + '_1'))
-          || (
-            d.attemptNumber == 2
-            && appealId == (d.eventId + '_' + d.studentCode + '_2')
-            && exists(firstAttemptPath)
-            && get(firstAttemptPath).data.status == 'rejected'
-          )
+          || (d.attemptNumber == 2 && appealId == (d.eventId + '_' + d.studentCode + '_2'))
+        )
+        && exists(evPath)
+        && exists(partPath)
+        && isWithinAppealWindow(get(evPath).data)
+        && d.semesterId == get(evPath).data.semesterId
+        && (
+          d.attemptNumber == 1
+          || (exists(firstAttemptPath) && get(firstAttemptPath).data.status == 'rejected')
         );
+    }
+
+    function isGateOpenAtServerTime(isOpen, startAt, endAt) {
+      return isOpen == true
+        || (startAt is timestamp && request.time >= startAt && (endAt == null || request.time <= endAt));
+    }
+
+    function isEventOpenForStudentCreate(ev, semesterId) {
+      return ev.status != 'finalized'
+        && ev.semesterId == semesterId
+        && (
+          isGateOpenAtServerTime(ev.get('isRegistrationOpen', false), ev.get('registrationStartAt', null), ev.get('registrationEndAt', null))
+          || isGateOpenAtServerTime(ev.isCheckInOpen, ev.get('checkInStartAt', null), ev.get('checkInEndAt', null))
+          || isGateOpenAtServerTime(ev.isCheckOutOpen, ev.get('checkOutStartAt', null), ev.get('checkOutEndAt', null))
+        );
+    }
+
+    function canStudentCreateInEvent(eventId, semesterId) {
+      let evPath = /databases/$(database)/documents/events/$(eventId);
+      return exists(evPath) && isEventOpenForStudentCreate(get(evPath).data, semesterId);
     }
 
     function isStudentCreateParticipation(d) {
@@ -244,16 +265,22 @@ service cloud.firestore {
         && d.get('checkOutPhotoPublicId', null) == null
         && d.get('checkOutAt', null) == null
         && d.get('reviewedBy', null) == null
-        && d.get('reviewedAt', null) == null;
+        && d.get('reviewedAt', null) == null
+        && canStudentCreateInEvent(d.eventId, d.semesterId);
     }
 
-    function isGateOpenAtServerTime(isOpen, startAt, endAt) {
-      return isOpen == true
-        || (startAt is timestamp && request.time >= startAt && (endAt == null || request.time <= endAt));
+    function checkEventGatesForUpdate(ev, ciChanged, coChanged) {
+      return ev.status != 'finalized'
+        && (!ciChanged || isGateOpenAtServerTime(ev.isCheckInOpen, ev.get('checkInStartAt', null), ev.get('checkInEndAt', null)))
+        && (!coChanged || isGateOpenAtServerTime(ev.isCheckOutOpen, ev.get('checkOutStartAt', null), ev.get('checkOutEndAt', null)));
+    }
+
+    function isEventOpenForStudentCheck(eventId, ciChanged, coChanged) {
+      let evPath = /databases/$(database)/documents/events/$(eventId);
+      return exists(evPath) && checkEventGatesForUpdate(get(evPath).data, ciChanged, coChanged);
     }
 
     function isStudentUpdateParticipation(d, ex) {
-      let ev = get(/databases/$(database)/documents/events/$(ex.eventId)).data;
       let ciChanged = d.get('checkInPhotoUrl', null) != ex.get('checkInPhotoUrl', null)
         || d.get('checkInAt', null) != ex.get('checkInAt', null)
         || d.get('checkInStatus', null) != ex.get('checkInStatus', null);
@@ -261,24 +288,26 @@ service cloud.firestore {
         || d.get('checkOutAt', null) != ex.get('checkOutAt', null)
         || d.get('checkOutStatus', null) != ex.get('checkOutStatus', null);
       return isOwnCode(ex.studentCode)
-        && ev.status != 'finalized'
-        && (ciChanged || coChanged)
-        && (!ciChanged || (
-          isGateOpenAtServerTime(ev.isCheckInOpen, ev.get('checkInStartAt', null), ev.get('checkInEndAt', null))
-          && d.checkInAt == request.time
-        ))
-        && (!coChanged || (
-          isGateOpenAtServerTime(ev.isCheckOutOpen, ev.get('checkOutStartAt', null), ev.get('checkOutEndAt', null))
-          && d.checkOutAt == request.time
-        ))
-        && (d.status in ['registered', 'pending_review'] || d.status == ex.status)
-        && (d.get('checkInStatus', null) in [null, 'none', 'pending_review'] || d.get('checkInStatus', null) == ex.get('checkInStatus', null))
-        && (d.get('checkOutStatus', null) in [null, 'none', 'pending_review'] || d.get('checkOutStatus', null) == ex.get('checkOutStatus', null))
         && d.diff(ex).affectedKeys().hasOnly([
           'status', 'note', 'registeredAt',
           'checkInPhotoPath', 'checkInPhotoUrl', 'checkInPhotoPublicId', 'checkInAt', 'checkInStatus',
           'checkOutPhotoPath', 'checkOutPhotoUrl', 'checkOutPhotoPublicId', 'checkOutAt', 'checkOutStatus'
-        ]);
+        ])
+        && (ciChanged || coChanged)
+        && (d.status in ['registered', 'pending_review'] || d.status == ex.status)
+        && (!ciChanged || (
+          ex.get('checkInStatus', null) != 'approved'
+          && d.get('checkInStatus', null) == 'pending_review'
+          && d.checkInAt == request.time
+          && (ex.get('checkInAt', null) == null || request.time >= ex.checkInAt + duration.value(10, 's'))
+        ))
+        && (!coChanged || (
+          ex.get('checkOutStatus', null) != 'approved'
+          && d.get('checkOutStatus', null) == 'pending_review'
+          && d.checkOutAt == request.time
+          && (ex.get('checkOutAt', null) == null || request.time >= ex.checkOutAt + duration.value(10, 's'))
+        ))
+        && isEventOpenForStudentCheck(ex.eventId, ciChanged, coChanged);
     }
 
     // 4. Collection Rules
@@ -312,8 +341,9 @@ service cloud.firestore {
         && isValidStudentCode(studentCode)
         && (isOwnCode(studentCode) || isAdminRole());
 
+      // Đặt điều kiện của sinh viên trước để tránh tốn 1 lượt đọc isAdminRole()
       allow list: if isActvnUser()
-        && (isAdminRole() || resource.data.uid == request.auth.uid);
+        && (resource.data.uid == request.auth.uid || isAdminRole());
 
       allow create: if isActvnUser()
         && isValidStudentCode(studentCode)
@@ -344,6 +374,7 @@ service cloud.firestore {
             isOwnCode(studentCode)
             && resource.data.uid == null
             && request.resource.data.uid == request.auth.uid
+            && request.resource.data.email.lower() == request.auth.token.email.lower()
             && request.resource.data.role == resource.data.role
             && request.resource.data.promotedBy == resource.data.promotedBy
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'email', 'updatedAt'])
@@ -404,9 +435,14 @@ service cloud.firestore {
 
     // 4.4. participations/{participationId}
     match /participations/{participationId} {
+      // Chặn sinh viên dò ID không tồn tại của người khác qua resource == null
       allow get: if isActvnUser()
         && isValidId(participationId)
-        && (resource == null || resource.data.studentCode == ownStudentCode() || isAdminRole());
+        && (
+          (resource != null && resource.data.studentCode == ownStudentCode())
+          || (resource == null && isValidStudentCode(ownStudentCode()) && participationId.matches('^.+_' + ownStudentCode() + '$'))
+          || isAdminRole()
+        );
 
       allow list: if isActvnUser()
         && (resource.data.studentCode == ownStudentCode() || isAdminRole());
@@ -415,8 +451,13 @@ service cloud.firestore {
         && isValidId(participationId)
         && participationId == (request.resource.data.eventId + '_' + request.resource.data.studentCode)
         && isValidParticipation(request.resource.data)
-        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
-        && (isAdminRole() || isStudentCreateParticipation(request.resource.data));
+        && (
+          isStudentCreateParticipation(request.resource.data)
+          || (
+            isAdminRole()
+            && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+          )
+        );
 
       allow update: if isActvnUser()
         && isValidId(participationId)
@@ -425,7 +466,8 @@ service cloud.firestore {
         && request.resource.data.studentCode == resource.data.studentCode
         && isValidParticipation(request.resource.data)
         && (
-          (
+          isStudentUpdateParticipation(request.resource.data, resource.data)
+          || (
             isAdminRole()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'semesterId', 'fullName', 'className', 'note', 'source',
@@ -436,7 +478,6 @@ service cloud.firestore {
               'reviewedBy', 'reviewedAt'
             ])
           )
-          || isStudentUpdateParticipation(request.resource.data, resource.data)
         );
 
       allow delete: if isActvnUser()
@@ -448,7 +489,11 @@ service cloud.firestore {
     match /appeals/{appealId} {
       allow get: if isActvnUser()
         && isValidId(appealId)
-        && (resource == null || resource.data.studentCode == ownStudentCode() || isAdminRole());
+        && (
+          (resource != null && resource.data.studentCode == ownStudentCode())
+          || (resource == null && isValidStudentCode(ownStudentCode()) && appealId.matches('^.+_' + ownStudentCode() + '_[12]$'))
+          || isAdminRole()
+        );
 
       allow list: if isActvnUser()
         && (resource.data.studentCode == ownStudentCode() || isAdminRole());
