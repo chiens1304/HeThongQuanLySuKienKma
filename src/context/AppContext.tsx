@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -15,13 +15,18 @@ import {
   collection,
   deleteDoc,
   doc,
+  DocumentData,
+  documentId,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -86,6 +91,11 @@ import {
   generateEventGroupId,
   getSessionDisplayLabel,
 } from '../utils/multiSessionEvents';
+import {
+  ADMIN_USERS_FIRESTORE_PAGE_SIZE,
+  ADMIN_USERS_MAX_PAGES,
+  collectAllCursorPages,
+} from '../utils/userListPagination';
 
 export interface OnboardingPendingInfo {
   uid: string;
@@ -116,6 +126,8 @@ interface AppContextValue {
   setSelectedSemesterId: (id: string) => void;
   events: EventDoc[];
   users: UserDoc[];
+  usersLoading: boolean;
+  refreshUsers: () => Promise<void>;
   participations: ParticipationDoc[];
   appeals: AppealDoc[];
   // Email/Password Auth Actions
@@ -988,12 +1000,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [users, setUsers] = useState<UserDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_USERS : []
   );
+  const [usersLoading, setUsersLoading] = useState<boolean>(false);
+  const usersFetchRunIdRef = useRef<number>(0);
   const [participations, setParticipations] = useState<ParticipationDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_PARTICIPATIONS : []
   );
   const [appeals, setAppeals] = useState<AppealDoc[]>(() =>
     autostartMode ? INITIAL_DEMO_APPEALS : []
   );
+
+  /**
+   * Tải đầy đủ danh sách hồ sơ sinh viên cho màn hình Admin theo từng lô 1.000 bản ghi (orderBy(documentId) + startAfter),
+   * loại bỏ tình trạng bị cắt mất sinh viên vượt mốc 1.000 (như khối mã DT...).
+   */
+  const fetchAllUsersForAdmin = useCallback(async () => {
+    if (isDemoMode || !authReady || !currentUser || currentUser.role !== 'admin') {
+      return;
+    }
+    const runId = ++usersFetchRunIdRef.current;
+    setUsersLoading(true);
+    try {
+      const allUsers = await collectAllCursorPages<UserDoc, QueryDocumentSnapshot<DocumentData>>({
+        pageSize: ADMIN_USERS_FIRESTORE_PAGE_SIZE,
+        maxPages: ADMIN_USERS_MAX_PAGES,
+        isCancelled: () => usersFetchRunIdRef.current !== runId,
+        fetchPage: async (cursor, pageSize) => {
+          const usersPageQuery = cursor
+            ? query(
+                collection(db, 'users'),
+                orderBy(documentId()),
+                startAfter(cursor),
+                limit(pageSize)
+              )
+            : query(collection(db, 'users'), orderBy(documentId()), limit(pageSize));
+          const snap = await getDocs(usersPageQuery);
+          const pageItems: UserDoc[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              studentCode: d.id,
+              uid: data.uid ?? null,
+              email: String(data.email || ''),
+              fullName: String(data.fullName || ''),
+              className: String(data.className || ''),
+              role: (data.role as UserRole) || 'student',
+              promotedBy: data.promotedBy ?? null,
+              updatedAt: data.updatedAt || null,
+            };
+          });
+          return {
+            items: pageItems,
+            lastCursor: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+            rawCount: snap.docs.length,
+          };
+        },
+      });
+
+      if (usersFetchRunIdRef.current === runId) {
+        setUsers(allUsers);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+    } finally {
+      if (usersFetchRunIdRef.current === runId) {
+        setUsersLoading(false);
+      }
+    }
+  }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role]);
 
   /**
    * Đồng bộ hồ sơ người dùng với Firestore ngay khi user.emailVerified === true
@@ -1258,30 +1330,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (err) => handleFirestoreError(err, OperationType.LIST, 'participations')
     );
 
-    let unsubUsers: (() => void) | undefined;
     if (currentUser.role === 'admin') {
-      const usersQuery = query(collection(db, 'users'), limit(1000));
-      unsubUsers = onSnapshot(
-        usersQuery,
-        (snap) => {
-          const list: UserDoc[] = snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              studentCode: d.id,
-              uid: data.uid ?? null,
-              email: String(data.email || ''),
-              fullName: String(data.fullName || ''),
-              className: String(data.className || ''),
-              role: (data.role as UserRole) || 'student',
-              promotedBy: data.promotedBy ?? null,
-              updatedAt: data.updatedAt || null,
-            };
-          });
-          setUsers(list);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-      );
+      void fetchAllUsersForAdmin();
     } else {
+      usersFetchRunIdRef.current++;
+      setUsersLoading(false);
       setUsers([currentUser]);
     }
 
@@ -1345,9 +1398,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubEvents();
       unsubParticipations();
       unsubAppeals();
-      if (unsubUsers) unsubUsers();
+      usersFetchRunIdRef.current++;
     };
-  }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role]);
+  }, [isDemoMode, authReady, currentUser?.studentCode, currentUser?.role, fetchAllUsersForAdmin]);
 
   // Đăng nhập bằng Email & Mật khẩu
   const loginWithEmailPassword = async (email: string, password: string) => {
@@ -2718,6 +2771,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await batch.commit();
       }
 
+      // Đồng bộ lại danh sách hồ sơ trên giao diện Admin sau khi import Excel sự kiện
+      setUsers((prev) => {
+        const merged = new Map<string, UserDoc>();
+        prev.forEach((u) => merged.set(u.studentCode, u));
+        const now = new Date();
+        for (const row of validAttendedRows) {
+          const code = normalizeStudentCode(row.studentCode);
+          const existing = merged.get(code);
+          if (!existing) {
+            merged.set(code, {
+              studentCode: code,
+              uid: null,
+              email: `${code.toLowerCase()}@actvn.edu.vn`,
+              fullName: row.fullName.slice(0, 120),
+              className: row.className.slice(0, 50),
+              role: 'student',
+              promotedBy: null,
+              updatedAt: now,
+            });
+          } else {
+            merged.set(code, {
+              ...existing,
+              fullName: row.fullName.slice(0, 120),
+              className: row.className.slice(0, 50),
+              updatedAt: now,
+            });
+          }
+        }
+        return Array.from(merged.values());
+      });
+
       return { savedCount: validAttendedRows.length, newUsersCount };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'participations');
@@ -2920,6 +3004,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       await batch.commit();
+
+      if (!existingUser) {
+        setUsers((prev) => {
+          if (prev.some((u) => u.studentCode === code)) return prev;
+          return [
+            ...prev,
+            {
+              studentCode: code,
+              uid: null,
+              email: `${code.toLowerCase()}@actvn.edu.vn`,
+              fullName: cleanName,
+              className: cleanClass,
+              role: 'student',
+              promotedBy: null,
+              updatedAt: new Date(),
+            },
+          ];
+        });
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `participations/${partId}`);
     }
@@ -3755,6 +3858,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         promotedBy: promotedByVal,
         updatedAt: serverTimestamp(),
       });
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.studentCode === code
+            ? {
+                ...u,
+                role: nextRole,
+                promotedBy: promotedByVal,
+                updatedAt: new Date(),
+              }
+            : u
+        )
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${code}`);
     }
@@ -3863,6 +3978,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       processed += batch.length;
       onProgress?.(processed, total);
+    }
+
+    if (created > 0 || updated > 0) {
+      await fetchAllUsersForAdmin();
     }
 
     return { created, updated, skipped, failed, errors };
@@ -4201,6 +4320,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedSemesterId,
         events,
         users,
+        usersLoading,
+        refreshUsers: fetchAllUsersForAdmin,
         participations,
         appeals,
         loginWithEmailPassword,

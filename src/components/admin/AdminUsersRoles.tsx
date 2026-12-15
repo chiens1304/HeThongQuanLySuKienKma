@@ -1,12 +1,15 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   FileSpreadsheet,
   Loader2,
+  RefreshCw,
   Search,
   Shield,
   ShieldAlert,
@@ -23,11 +26,18 @@ import {
   getParticipationResultSummary,
   parseStudentAccountsSheetRows,
 } from '../../utils/logic';
+import {
+  DEFAULT_USERS_TABLE_PAGE_SIZE,
+  paginateList,
+  USERS_TABLE_PAGE_SIZE_OPTIONS,
+} from '../../utils/userListPagination';
 
 export const AdminUsersRoles: React.FC = () => {
   const {
     currentUser,
     users,
+    usersLoading,
+    refreshUsers,
     semesters,
     selectedSemesterId,
     events,
@@ -39,6 +49,8 @@ export const AdminUsersRoles: React.FC = () => {
   const [classFilter, setClassFilter] = useState<string>('ALL');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'student' | 'admin'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_USERS_TABLE_PAGE_SIZE);
 
   // Xem chi tiết hồ sơ sinh viên
   const [inspectedUser, setInspectedUser] = useState<UserDoc | null>(null);
@@ -102,10 +114,19 @@ export const AdminUsersRoles: React.FC = () => {
       });
   }, [users, classFilter, roleFilter, searchQuery]);
 
-  // Tính nhanh điểm học kỳ đang chọn cho bảng danh sách
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [classFilter, roleFilter, searchQuery, pageSize]);
+
+  const paginatedUsers = useMemo(
+    () => paginateList(filteredUsers, currentPage, pageSize),
+    [filteredUsers, currentPage, pageSize]
+  );
+
+  // Tính nhanh điểm học kỳ đang chọn cho các sinh viên ở trang hiện tại
   const pointsByStudentCode = useMemo(() => {
     const map: Record<string, number> = {};
-    users.forEach((u) => {
+    paginatedUsers.items.forEach((u) => {
       const stuParts = participations.filter((p) => p.studentCode === u.studentCode);
       map[u.studentCode] = calculateApprovedPointsForSemester(
         stuParts,
@@ -114,7 +135,7 @@ export const AdminUsersRoles: React.FC = () => {
       );
     });
     return map;
-  }, [users, participations, eventsById, selectedSemesterId]);
+  }, [paginatedUsers.items, participations, eventsById, selectedSemesterId]);
 
   const handleRequestRoleToggle = (user: UserDoc) => {
     setErrorMsg(null);
@@ -252,11 +273,23 @@ export const AdminUsersRoles: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <div className="text-xs font-mono tabular-nums text-[#78716C]">
-              Tổng số hồ sơ: <strong className="text-[#1C1917]">{users.length}</strong> · Admin:{' '}
+              Tổng số hồ sơ:{' '}
+              <strong className="text-[#1C1917]">{users.length.toLocaleString('vi-VN')}</strong> ·
+              Admin:{' '}
               <strong className="text-[#1C1917]">
                 {users.filter((u) => u.role === 'admin').length}
               </strong>
             </div>
+
+            <button
+              type="button"
+              disabled={usersLoading || importingExcel}
+              onClick={() => void refreshUsers()}
+              className="h-9 px-3 bg-[#FFF7ED] hover:bg-[#FFEDD5] disabled:opacity-60 text-[#9A3412] border border-[#FED7AA] text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+              <span>{usersLoading ? 'Đang tải...' : 'Tải lại'}</span>
+            </button>
 
             <input
               ref={excelInputRef}
@@ -454,7 +487,23 @@ export const AdminUsersRoles: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFE6E0] text-sm">
-              {filteredUsers.map((u) => {
+              {usersLoading && users.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 px-4 text-center text-xs text-[#78716C]">
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#DC2626]" />
+                      <span>Đang tải đầy đủ danh sách hồ sơ sinh viên...</span>
+                    </span>
+                  </td>
+                </tr>
+              ) : paginatedUsers.items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 px-4 text-center text-xs text-[#78716C]">
+                    Không tìm thấy hồ sơ sinh viên phù hợp với bộ lọc hiện tại.
+                  </td>
+                </tr>
+              ) : (
+                paginatedUsers.items.map((u) => {
                 const isSelf = currentUser?.studentCode === u.studentCode;
                 const pts = pointsByStudentCode[u.studentCode] || 0;
 
@@ -555,10 +604,73 @@ export const AdminUsersRoles: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
+
+        {/* Thanh phân trang bảng hồ sơ sinh viên */}
+        {paginatedUsers.totalItems > 0 && (
+          <div className="px-4 py-3 border-t border-[#EFE6E0] bg-[#FAF7F5]/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#78716C]">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono tabular-nums">
+                Hiển thị{' '}
+                <strong className="text-[#1C1917]">
+                  {paginatedUsers.startItem.toLocaleString('vi-VN')}–
+                  {paginatedUsers.endItem.toLocaleString('vi-VN')}
+                </strong>{' '}
+                /{' '}
+                <strong className="text-[#1C1917]">
+                  {paginatedUsers.totalItems.toLocaleString('vi-VN')}
+                </strong>{' '}
+                hồ sơ
+              </span>
+
+              <label className="inline-flex items-center gap-1.5">
+                <span>Mỗi trang</span>
+                <select
+                  aria-label="Số hồ sơ mỗi trang"
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="h-8 px-2 text-xs font-mono font-semibold bg-[#FFFFFF] border border-[#E7E5E4] rounded-lg text-[#1C1917] focus:outline-none focus:border-[#DC2626]"
+                >
+                  {USERS_TABLE_PAGE_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={!paginatedUsers.hasPrev}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Trước</span>
+              </button>
+
+              <span className="font-mono tabular-nums px-2 text-[#1C1917] font-semibold">
+                Trang {paginatedUsers.currentPage} / {paginatedUsers.totalPages}
+              </span>
+
+              <button
+                type="button"
+                disabled={!paginatedUsers.hasNext}
+                onClick={() => setCurrentPage((p) => Math.min(paginatedUsers.totalPages, p + 1))}
+                className="h-8 px-2.5 bg-[#FFFFFF] hover:bg-[#FFF7ED] disabled:opacity-45 disabled:hover:bg-[#FFFFFF] text-[#1C1917] border border-[#E7E5E4] rounded-lg inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Sau</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal Hồ sơ chi tiết sinh viên */}
